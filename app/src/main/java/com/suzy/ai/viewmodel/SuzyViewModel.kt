@@ -820,7 +820,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 audioEngine.playUiChime(true)
                 audioEngine.startPlayback()
                 viewModelScope.launch {
-                    delay(80L) // Let Android AudioFlinger release wake-word SpeechRecognizer mic cleanly
+                    delay(350L) // Let Android AudioFlinger release wake-word SpeechRecognizer mic cleanly
                     if (gen != sessionGeneration) return@launch
                     audioEngine.startRecording(
                         onAudioChunk = { pcm ->
