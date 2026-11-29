@@ -193,7 +193,7 @@ fun SettingsScreen(
     }
 
     val studios = listOf(
-        StudioCategory(1, "1. Gemini Engine & API Studio", "Primary + Backup API Keys, Live 3.8/2.5 Model", Icons.Rounded.AutoAwesome, NeonCyan),
+        StudioCategory(1, "1. Gemini Engine & API Studio", "Primary + Backup API Keys, Verified Gemini Live 2.5 / 2.0", Icons.Rounded.AutoAwesome, NeonCyan),
         StudioCategory(2, "2. Voice & Audio Pipeline Tuning", "12 Female + 4 Male Hero Voices, Ear Sensor, Boost", Icons.Rounded.RecordVoiceOver, NeonPink),
         StudioCategory(3, "3. Persona & Behavior Studio", "Suzy, Vikram South Hero, Zara, Tara & Custom Note", Icons.Rounded.Face, NeonPurple),
         StudioCategory(4, "4. ORB, Theme & HUD Customizer", "6 ORB Shaders, 6 UI Skins, Zen Mode & Corners", Icons.Rounded.Palette, Color(0xFFF59E0B)),
@@ -206,8 +206,8 @@ fun SettingsScreen(
     )
 
     val modelPresets = listOf(
-        "Gemini 3.8 Live" to "models/gemini-3.8-live",
-        "Gemini 2.5 Live" to "models/gemini-2.5-flash-native-audio-preview-12-2025"
+        "Gemini 2.5 Live (Recommended)" to "models/gemini-2.5-flash-native-audio-preview-12-2025",
+        "Gemini 2.0 Flash Live (Fallback)" to "models/gemini-2.0-flash-live-001"
     )
 
     GlassBackground {

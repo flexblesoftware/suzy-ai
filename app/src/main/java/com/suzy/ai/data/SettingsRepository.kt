@@ -306,7 +306,7 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[Keys.API_KEY] = settings.apiKey.trim()
             prefs[Keys.BACKUP_API_KEY] = settings.backupApiKey.trim()
-            prefs[Keys.MODEL_ID] = settings.modelId.trim()
+            prefs[Keys.MODEL_ID] = settings.modelId.trim().let { if (it.isBlank() || it.contains("3.8-live", ignoreCase = true)) "models/gemini-2.5-flash-native-audio-preview-12-2025" else it }
             prefs[Keys.VOICE_NAME] = settings.voiceName.trim()
             prefs[Keys.PERSONA_NAME] = settings.activePersonaName.trim()
             prefs[Keys.ACTIVE_MOOD] = settings.activeMoodId.trim()

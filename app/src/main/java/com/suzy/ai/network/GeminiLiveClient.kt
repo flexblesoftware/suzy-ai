@@ -35,9 +35,25 @@ class GeminiLiveClient(
     @Volatile
     private var setupCompleted = false
 
-    fun connect(settings: SuzySettings) {
+    @Volatile
+    private var fallbackAttempted = false
+
+    @Volatile
+    private var lastSettings: SuzySettings? = null
+
+    private fun resolveValidLiveModel(rawId: String): String {
+        val clean = rawId.trim()
+        if (clean.isBlank() || clean.contains("3.8-live", ignoreCase = true)) {
+            return "models/gemini-2.5-flash-native-audio-preview-12-2025"
+        }
+        return if (clean.startsWith("models/")) clean else "models/$clean"
+    }
+
+    fun connect(settings: SuzySettings, isFallback: Boolean = false) {
         disconnect()
         setupCompleted = false
+        fallbackAttempted = isFallback
+        lastSettings = settings
 
         val apiKey = settings.apiKey.trim()
         val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
@@ -63,7 +79,13 @@ class GeminiLiveClient(
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (code != 1000 && reason.isNotBlank()) {
-                    onError("Gemini Closed ($code): $reason")
+                    val isModelIssue = code == 1008 || reason.contains("not found", ignoreCase = true) || reason.contains("not supported", ignoreCase = true)
+                    val prev = lastSettings
+                    if (isModelIssue && !fallbackAttempted && prev != null) {
+                        connect(prev.copy(modelId = "models/gemini-2.0-flash-live-001"), isFallback = true)
+                    } else {
+                        onError("Gemini Closed ($code): $reason")
+                    }
                 } else {
                     onClosed()
                 }
@@ -72,7 +94,7 @@ class GeminiLiveClient(
     }
 
     private fun sendSetupPayload(ws: WebSocket, settings: SuzySettings) {
-        val modelName = if (settings.modelId.startsWith("models/")) settings.modelId else "models/${settings.modelId}"
+        val modelName = resolveValidLiveModel(settings.modelId)
 
         val strictExecutionDirective = "\n\n[CRITICAL DEVICE & APP COMMAND EXECUTION PROTOCOL]:\n" +
             "- Tumhare paas real Android device tools hain (control_flashlight, control_connectivity, control_dnd_mode, control_volume_brightness, accessibility_action, execute_omni_command, execute_jarvis_macro_chain).\n" +
