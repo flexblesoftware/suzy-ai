@@ -357,6 +357,29 @@ object OmniCommandRouter {
             return CommandExecutionOutcome(true, if (query.isBlank()) "Opened YouTube" else "YouTube search: $query")
         }
 
+
+        // 11b. Real Play Store App Download / Install, Uninstall / Delete, Camera & Open Any Installed App
+        if (lower.contains("download") || lower.contains("install") || lower.contains("play store")) {
+            val appName = segment
+                .replace(Regex("(?i)suzy|vikram|play store se|playstore se|play store|playstore|app|download karo|download kar|download|install karo|install kar|install|karo|kar do|please"), "")
+                .trim()
+            if (appName.isNotBlank()) {
+                return CommandExecutionOutcome(true, tools.installAppFromPlayStore(appName))
+            }
+        }
+        if (lower.contains("uninstall") || (lower.contains("delete") && (lower.contains("app") || !lower.contains("memory")))) {
+            checkOwnerPermission("Uninstall App")?.let { return it }
+            val appName = segment
+                .replace(Regex("(?i)suzy|vikram|app|uninstall karo|uninstall kar|uninstall|delete karo|delete kar|delete|hatao|remove karo|remove|karo|kar do|please"), "")
+                .trim()
+            if (appName.isNotBlank()) {
+                return CommandExecutionOutcome(true, tools.uninstallAppByName(appName))
+            }
+        }
+        if (lower.contains("camera kholo") || lower.contains("open camera") || lower.contains("camera open")) {
+            return CommandExecutionOutcome(true, tools.openCamera())
+        }
+
         // 12. Voice Screen Navigator (including Permission Manager & Accessibility Studio)
         val routeMap = listOf(
             "permission" to "settings_permissions",
@@ -377,11 +400,17 @@ object OmniCommandRouter {
             "sanctuary" to "mod_sanctuary",
             "settings" to "settings_hub"
         )
-        if (lower.contains("kholo") || lower.contains("open") || lower.contains("dikhao") || lower.contains("screen")) {
+        if (lower.contains("kholo") || lower.contains("open") || lower.contains("dikhao") || lower.contains("screen") || lower.contains("chalao")) {
             for ((key, route) in routeMap) {
                 if (lower.contains(key)) {
                     return CommandExecutionOutcome(true, "Navigated to $key", navigateToRoute = route)
                 }
+            }
+            val appTarget = segment
+                .replace(Regex("(?i)suzy|vikram|app|kholo|khol do|open karo|open kar|open|chalao|dikhao|please"), "")
+                .trim()
+            if (appTarget.isNotBlank() && appTarget.length >= 2) {
+                return CommandExecutionOutcome(true, tools.openAppByName(appTarget))
             }
         }
 

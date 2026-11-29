@@ -159,7 +159,7 @@ class GeminiLiveClient(
 
     private fun sendSetupPayload(ws: WebSocket, settings: SuzySettings, modelName: String, useExtendedConfig: Boolean) {
         val strictExecutionDirective = "\n\n[CRITICAL DEVICE & APP COMMAND EXECUTION PROTOCOL]:\n" +
-            "- Tumhare paas real Android device tools hain (control_flashlight, control_connectivity, control_dnd_mode, control_volume_brightness, accessibility_action, execute_omni_command, execute_jarvis_macro_chain).\n" +
+            "- Tumhare paas real Android device tools hain (control_flashlight, control_connectivity, control_dnd_mode, control_volume_brightness, accessibility_action, execute_omni_command, execute_jarvis_macro_chain, control_app, open_camera).\n" +
             "- Jab bhi user ek hi sentence mein multiple kaam bole (jaise 'flashlight on karo, DND lagao aur 20 min timer lagao' ya 'night mode / morning mode / focus mode lagao'), toh execute_jarvis_macro_chain tool call karke saare steps ek saath execute karo!\n" +
             "- Bina tool call kiye kabhi jhootha 'haan kar diya' mat bolo. Tool ka result milne ke baad 1 chhoti natural Hinglish line mein confirm karo.\n" +
             "- [ULTRA-FAST LIVE LATENCY RULE]: Har sawal ka jawab turant, crisp aur short (1-2 chhoti lines) mein do taaki real-time phone call jaisa instant feel aaye."
@@ -330,6 +330,26 @@ class GeminiLiveClient(
                         })
                     })
                     put("required", JSONArray().put("command_chain"))
+                })
+            })
+
+            // 9. App Control (Open, Install from Play Store, Uninstall/Delete)
+            put(JSONObject().apply {
+                put("name", "control_app")
+                put("description", "Open any installed Android app, download/install an app from Google Play Store, or uninstall/delete an app.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("action", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "One of: open, install, uninstall")
+                        })
+                        put("app_name", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Name of the app (e.g. WhatsApp, Telegram, Instagram, Spotify)")
+                        })
+                    })
+                    put("required", JSONArray().put("action").put("app_name"))
                 })
             })
 

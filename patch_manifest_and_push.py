@@ -20,6 +20,8 @@ if os.path.exists(manifest_path):
         '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
         '<uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />',
         '<uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />',
+        '<uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />',
+        '<uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />',
     ]
 
     for perm in perms_to_add:

@@ -820,11 +820,13 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 audioEngine.playUiChime(true)
                 audioEngine.startPlayback()
                 viewModelScope.launch {
-                    delay(350L) // Let Android AudioFlinger release wake-word SpeechRecognizer mic cleanly
+                    delay(350L) // Locked 350ms safe hardware mic release window
                     if (gen != sessionGeneration) return@launch
                     audioEngine.startRecording(
                         onAudioChunk = { pcm ->
-                            if (gen == sessionGeneration && !_uiState.value.isMuted) {
+                            val isSpeakingNow = _uiState.value.state == SuzyState.SPEAKING
+                            val allowSend = !isSpeakingNow || targetSettings.bargeInEnabled
+                            if (gen == sessionGeneration && !_uiState.value.isMuted && allowSend) {
                                 liveClient?.sendPcmAudio(pcm)
                             }
                         },

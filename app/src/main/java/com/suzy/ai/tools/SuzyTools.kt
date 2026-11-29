@@ -362,6 +362,116 @@ class SuzyTools(private val context: Context) {
         }
     }
 
+
+    private fun findInstalledPackageByName(appQuery: String): Pair<String, String>? {
+        val clean = appQuery.trim().lowercase()
+        if (clean.isBlank()) return null
+        return try {
+            val pm = context.packageManager
+            val apps = pm.getInstalledApplications(0)
+            var bestMatch: Pair<String, String>? = null
+            for (info in apps) {
+                val label = pm.getApplicationLabel(info)?.toString().orEmpty()
+                val labelLower = label.lowercase()
+                val pkgLower = info.packageName.lowercase()
+                if (labelLower == clean || pkgLower == clean) {
+                    return info.packageName to label
+                }
+                if (bestMatch == null && (labelLower.contains(clean) || pkgLower.contains(clean))) {
+                    bestMatch = info.packageName to label
+                }
+            }
+            bestMatch
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun openAppByName(appName: String): String {
+        val found = findInstalledPackageByName(appName)
+            ?: return "'$appName' phone mein installed nahi mila"
+        val (pkg, label) = found
+        return try {
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
+                ?: return "'$label' ko launch nahi kiya ja sakta"
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launchIntent)
+            "$label open kar diya gaya hai"
+        } catch (e: Exception) {
+            "App open error: ${e.message}"
+        }
+    }
+
+    fun installAppFromPlayStore(appName: String): String {
+        val clean = appName.trim()
+        if (clean.isBlank()) return "App ka naam batayein"
+        return try {
+            val marketUri = Uri.parse("market://search?q=${Uri.encode(clean)}&c=apps")
+            val intent = Intent(Intent.ACTION_VIEW, marketUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                val webUri = Uri.parse("https://play.google.com/store/search?q=${Uri.encode(clean)}&c=apps")
+                context.startActivity(Intent(Intent.ACTION_VIEW, webUri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            }
+            if (SuzyAccessibilityService.isConnected()) {
+                SuzyAccessibilityService.autoClickSequence(
+                    keywords = listOf("Install", "Update"),
+                    labelForLog = "Play Store Install $clean",
+                    maxAttempts = 6,
+                    intervalMs = 1000L
+                )
+                "Play Store par '$clean' khol kar Install trigger kar diya gaya hai"
+            } else {
+                "Play Store par '$clean' khol diya hai (Auto-Install ke liye Accessibility ON karein)"
+            }
+        } catch (e: Exception) {
+            "Play Store error: ${e.message}"
+        }
+    }
+
+    fun uninstallAppByName(appName: String): String {
+        val found = findInstalledPackageByName(appName)
+            ?: return "'$appName' phone mein installed nahi mila"
+        val (pkg, label) = found
+        if (pkg == context.packageName) return "Suzy AI ko khud uninstall nahi kar sakte"
+        return try {
+            val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            if (SuzyAccessibilityService.isConnected()) {
+                SuzyAccessibilityService.autoClickSequence(
+                    keywords = listOf("OK", "Uninstall"),
+                    labelForLog = "Uninstall $label",
+                    maxAttempts = 5,
+                    intervalMs = 800L
+                )
+                "'$label' uninstall karne ka command bhej diya gaya hai"
+            } else {
+                "'$label' ka uninstall prompt khol diya hai (Auto-Confirm ke liye Accessibility ON karein)"
+            }
+        } catch (e: Exception) {
+            "Uninstall error: ${e.message}"
+        }
+    }
+
+    fun openCamera(): String {
+        return try {
+            val intent = Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            "Camera open kar diya gaya hai"
+        } catch (e: Exception) {
+            "Camera open error: ${e.message}"
+        }
+    }
+
     fun executeTool(name: String, args: JSONObject): String {
         val toolName = name.lowercase().trim()
         return when (toolName) {
@@ -413,6 +523,16 @@ class SuzyTools(private val context: Context) {
                     "Failed to open URL: ${e.message}"
                 }
             }
+            "control_app" -> {
+                val action = args.optString("action", "open").lowercase().trim()
+                val appName = args.optString("app_name", "").trim()
+                when {
+                    action.contains("install") || action.contains("download") -> installAppFromPlayStore(appName)
+                    action.contains("uninstall") || action.contains("delete") || action.contains("remove") -> uninstallAppByName(appName)
+                    else -> openAppByName(appName)
+                }
+            }
+            "open_camera" -> openCamera()
             else -> "Executed $name"
         }
     }

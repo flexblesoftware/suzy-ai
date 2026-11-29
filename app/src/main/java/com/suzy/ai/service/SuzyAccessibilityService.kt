@@ -122,6 +122,38 @@ class SuzyAccessibilityService : AccessibilityService() {
          * (e.g. "Mobile data", "Hotspot", "Wi-Fi", "Bluetooth", "Airplane", "Location"),
          * clicks it, and collapses the shade.
          */
+
+        /**
+         * Repeatedly scans the active window for any matching button text (e.g. "Install", "Uninstall", "OK")
+         * and clicks it automatically. Used for Play Store downloads and app uninstall confirmations.
+         */
+        fun autoClickSequence(keywords: List<String>, labelForLog: String, maxAttempts: Int = 5, intervalMs: Long = 900L): Boolean {
+            val svc = instance ?: return false
+            val handler = Handler(Looper.getMainLooper())
+
+            fun attempt(step: Int) {
+                if (step >= maxAttempts) return
+                if (svc.isProtectedBankingAppActive()) return
+                val root = svc.rootInActiveWindow
+                var clicked = false
+                if (root != null) {
+                    for (kw in keywords) {
+                        if (svc.findAndClickRecursive(root, kw)) {
+                            clicked = true
+                            lastExecutedAccessibilityAction = "$labelForLog ($kw)"
+                            break
+                        }
+                    }
+                }
+                if (!clicked) {
+                    handler.postDelayed({ attempt(step + 1) }, intervalMs)
+                }
+            }
+
+            handler.postDelayed({ attempt(0) }, 1100L)
+            return true
+        }
+
         fun toggleQuickSettingsTile(keywords: List<String>, labelForLog: String): Boolean {
             val svc = instance ?: return false
             val handler = Handler(Looper.getMainLooper())

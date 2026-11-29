@@ -167,6 +167,8 @@ object JarvisMacroEngine {
             l.contains("bluetooth") ||
             l.contains("airplane") || l.contains("flight mode") ||
             l.contains("location") || l.contains("gps") ||
-            l.contains("screenshot") || l.contains("scroll")
+            l.contains("screenshot") || l.contains("scroll") ||
+            l.contains("install") || l.contains("download") ||
+            l.contains("uninstall") || l.contains("delete")
     }
 }
