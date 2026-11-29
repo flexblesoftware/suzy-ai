@@ -110,6 +110,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suzy.ai.BuildConfig
+import com.suzy.ai.brain.JarvisMacroEngine
 import com.suzy.ai.data.AutomationRuleItem
 import com.suzy.ai.data.FinanceEntryItem
 import com.suzy.ai.data.HabitEntryItem
@@ -611,27 +612,106 @@ fun HubAndModulesScreen(
 
                 "mod_automation" -> {
                     var simCmd by remember { mutableStateOf("") }
+                    var newTrigger by remember { mutableStateOf("") }
+                    var newActions by remember { mutableStateOf("") }
+
+                    // 1. Live Multi-Command Chain Runner
                     GlassCard(accentBorder = NeonPink, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("LIVE COMMAND SIMULATOR & CHAIN TESTER", color = NeonPink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("JARVIS MULTI-ACTION COMMAND ENGINE", color = NeonPink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Ek hi command mein multiple kaam chalao (comma ya 'aur' se jodo)",
+                                color = TextSecondary,
+                                fontSize = 10.sp
+                            )
                             OutlinedTextField(
                                 value = simCmd,
                                 onValueChange = { simCmd = it },
-                                placeholder = { Text("e.g. Arc reactor lagao aur 15 min timer lagao") },
+                                placeholder = { Text("e.g. flashlight on karo, dnd lagao, brightness 30% karo aur 15 min timer lagao", fontSize = 11.sp) },
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Button(
                                 onClick = { if (simCmd.isNotBlank()) { onRunCommand(simCmd); simCmd = "" } },
                                 colors = ButtonDefaults.buttonColors(containerColor = NeonPink),
                                 modifier = Modifier.fillMaxWidth()
-                            ) { Text("EXECUTE COMMAND CHAIN", fontWeight = FontWeight.Bold) }
+                            ) { Text("EXECUTE MULTI-COMMAND PIPELINE", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
                         }
                     }
-                    rules.forEach { r ->
-                        GlassCard(modifier = Modifier.fillMaxWidth().clickable { onRunCommand(r.triggerPhrase) }) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text("${r.kind} • \"${r.triggerPhrase}\"", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                Text(r.actionSummary, color = TextSecondary, fontSize = 11.sp)
+
+                    // 2. Built-in 1-Tap Jarvis Protocols (8 Multi-Action Presets)
+                    Text("BUILT-IN JARVIS PROTOCOLS (1-TAP / VOICE)", color = NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    JarvisMacroEngine.builtInProtocols.forEach { preset ->
+                        GlassCard(
+                            accentBorder = NeonCyan,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onRunCommand(preset.triggerPhrases.first()) }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(preset.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text("Say: \"${preset.triggerPhrases.first()}\"", color = NeonPink, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(preset.description, color = TextSecondary, fontSize = 10.sp)
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(NeonCyan)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text("RUN", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Create Custom Multi-Action Jarvis Macro
+                    GlassCard(accentBorder = NeonPurple, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("CREATE CUSTOM JARVIS MACRO", color = NeonPurple, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            OutlinedTextField(
+                                value = newTrigger,
+                                onValueChange = { newTrigger = it },
+                                label = { Text("Voice Trigger Phrase (e.g. Gaming mode)", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = newActions,
+                                onValueChange = { newActions = it },
+                                label = { Text("Actions (comma se alag karein)", fontSize = 11.sp) },
+                                placeholder = { Text("dnd on karo, brightness 80% karo, volume 100% karo", fontSize = 11.sp) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    if (newTrigger.isNotBlank() && newActions.isNotBlank()) {
+                                        onAddRule("MACRO", newTrigger, newActions, "custom_jarvis")
+                                        Toast.makeText(context, "Custom Jarvis Macro Saved!", Toast.LENGTH_SHORT).show()
+                                        newTrigger = ""
+                                        newActions = ""
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonPurple),
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("SAVE CUSTOM MACRO", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                        }
+                    }
+
+                    // 4. User Saved Custom Macros
+                    if (rules.isNotEmpty()) {
+                        Text("YOUR SAVED CUSTOM MACROS (${rules.size})", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        rules.forEach { r ->
+                            GlassCard(modifier = Modifier.fillMaxWidth().clickable { onRunCommand(r.triggerPhrase) }) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text("${r.kind} • \"${r.triggerPhrase}\"", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(r.actionSummary, color = TextSecondary, fontSize = 11.sp)
+                                }
                             }
                         }
                     }

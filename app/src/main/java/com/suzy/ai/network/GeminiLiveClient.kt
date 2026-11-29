@@ -71,8 +71,8 @@ class GeminiLiveClient(
         val modelName = if (settings.modelId.startsWith("models/")) settings.modelId else "models/${settings.modelId}"
 
         val strictExecutionDirective = "\n\n[CRITICAL DEVICE & APP COMMAND EXECUTION PROTOCOL]:\n" +
-            "- Tumhare paas real Android device tools hain (control_flashlight, control_connectivity, control_dnd_mode, control_volume_brightness, accessibility_action, execute_omni_command).\n" +
-            "- Jab bhi user flashlight/torch, mobile data, wifi, hotspot, bluetooth, DND mode, silent mode, brightness, volume, lock screen, screenshot, scroll, timer, persona switch, ya ORB/UI change bole, toh PEHLE uska matching function tool call zaroor execute karo!\n" +
+            "- Tumhare paas real Android device tools hain (control_flashlight, control_connectivity, control_dnd_mode, control_volume_brightness, accessibility_action, execute_omni_command, execute_jarvis_macro_chain).\n" +
+            "- Jab bhi user ek hi sentence mein multiple kaam bole (jaise 'flashlight on karo, DND lagao aur 20 min timer lagao' ya 'night mode / morning mode / focus mode lagao'), toh execute_jarvis_macro_chain tool call karke saare steps ek saath execute karo!\n" +
             "- Bina tool call kiye kabhi jhootha 'haan kar diya' mat bolo. Tool ka result milne ke baad 1 chhoti natural Hinglish line mein confirm karo."
 
         val setupJson = JSONObject().apply {
@@ -214,6 +214,22 @@ class GeminiLiveClient(
                         })
                     })
                     put("required", JSONArray().put("command"))
+                })
+            })
+
+            // 8. Jarvis Multi-Action Macro & Command Chain Executor
+            put(JSONObject().apply {
+                put("name", "execute_jarvis_macro_chain")
+                put("description", "Execute multiple device and app actions in one Jarvis command pipeline (morning mode, night mode, focus mode, hero entry, driving mode, meeting mode, battery saver, or any custom multi-step chain).")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("command_chain", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Multi-action command string or Jarvis protocol name")
+                        })
+                    })
+                    put("required", JSONArray().put("command_chain"))
                 })
             })
 

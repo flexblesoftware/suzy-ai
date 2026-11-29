@@ -13,6 +13,7 @@ import androidx.lifecycle.viewModelScope
 import com.suzy.ai.audio.AudioBlockReason
 import com.suzy.ai.audio.AudioEngine
 import com.suzy.ai.audio.ExternalMicCoexistenceGuard
+import com.suzy.ai.brain.JarvisMacroEngine
 import com.suzy.ai.brain.OmniCommandRouter
 import com.suzy.ai.data.AutomationRuleItem
 import com.suzy.ai.data.ChatMessageItem
@@ -341,77 +342,127 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     }
 
     fun executeOmniCommand(rawCommand: String, speakResponse: Boolean = true): String {
-        val outcome = OmniCommandRouter.processCommandChain(
-            context = appContext,
-            rawInput = rawCommand,
-            currentSettings = settings.value,
-            isOwnerVerified = !settings.value.ownerModeStrict || settings.value.ownerVoiceEnrolled,
-            tools = suzyTools
-        )
-        if (!outcome.handled) return ""
+        val (macroTitle, steps) = JarvisMacroEngine.expandToExecutableSteps(rawCommand, rules.value)
+        if (steps.isEmpty()) return ""
+
+        val previewLabel = if (macroTitle != null) {
+            "Jarvis Protocol: $macroTitle (${steps.size} actions)"
+        } else if (steps.size > 1) {
+            "Jarvis Multi-Command (${steps.size} actions)"
+        } else {
+            steps.first()
+        }
 
         viewModelScope.launch {
-            outcome.securityBlockedReason?.let { reason ->
-                omniRepo.logSecurityEvent(rawCommand, "BLOCKED", reason)
-                if (speakResponse) {
-                    speakTextInGeminiVoice("Sorry, yeh command Owner Security Lock se protected hai. Pehle Owner Passphrase ya PIN verify karo.")
+            var workingSettings = settings.value
+            var settingsModified = false
+            var triggerBrief = false
+            var navRoute: String? = null
+            val completedSummaries = mutableListOf<String>()
+
+            steps.forEachIndexed { idx, step ->
+                if (steps.size > 1) {
+                    _uiState.update {
+                        it.copy(toolFeedback = "Step ${idx + 1}/${steps.size}: $step")
+                    }
+                }
+
+                val outcome = OmniCommandRouter.processCommandChain(
+                    context = appContext,
+                    rawInput = step,
+                    currentSettings = workingSettings,
+                    isOwnerVerified = !workingSettings.ownerModeStrict || workingSettings.ownerVoiceEnrolled,
+                    tools = suzyTools
+                )
+
+                if (outcome.handled) {
+                    completedSummaries.add(outcome.summary)
+
+                    outcome.securityBlockedReason?.let { reason ->
+                        omniRepo.logSecurityEvent(step, "BLOCKED", reason)
+                    }
+
+                    outcome.updatedSettings?.let { newSet ->
+                        workingSettings = newSet
+                        settingsModified = true
+                    }
+
+                    outcome.addMemoryPair?.let { (cat, fact) ->
+                        repo.addMemory(cat, fact, pinned = true)
+                    }
+
+                    outcome.addTaskTitle?.let { title ->
+                        omniRepo.addTask(title)
+                    }
+
+                    outcome.addFinanceEntry?.let { (kind, title, amt) ->
+                        omniRepo.addFinanceEntry(kind, title, title, amt)
+                    }
+
+                    outcome.addShoppingItem?.let { item ->
+                        omniRepo.addNoteItem("SHOPPING", item, "Added by command")
+                    }
+
+                    outcome.saveParkingText?.let { spot ->
+                        omniRepo.saveParkingSpot(spot)
+                    }
+
+                    outcome.startTimerMinutes?.let { mins ->
+                        startCountdownTimer(mins)
+                    }
+
+                    outcome.toggleTorch?.let { _ ->
+                        _uiState.update { it.copy(isFlashlightOn = suzyTools.isTorchOn) }
+                    }
+
+                    if (outcome.triggerStealthLock && isSessionActive()) {
+                        stopSessionInternal("Stealth Panic Lock Active")
+                    }
+
+                    if (outcome.triggerBossBriefing) {
+                        triggerBrief = true
+                    }
+
+                    outcome.navigateToRoute?.let { navRoute = it }
+
+                    // Give Android Quick Settings / Accessibility breathing room between UI toggles
+                    if (idx < steps.lastIndex && JarvisMacroEngine.requiresAccessibilityCooldown(step)) {
+                        delay(1650L)
+                    } else if (idx < steps.lastIndex && steps.size > 1) {
+                        delay(180L)
+                    }
                 }
             }
 
-            outcome.updatedSettings?.let { newSet ->
-                repo.saveSettings(newSet)
-                hotReloadIfActive(newSet)
+            if (settingsModified) {
+                repo.saveSettings(workingSettings)
+                hotReloadIfActive(workingSettings)
             }
 
-            outcome.addMemoryPair?.let { (cat, fact) ->
-                repo.addMemory(cat, fact, pinned = true)
+            val finalSummary = if (completedSummaries.isEmpty()) "" else {
+                val prefix = if (macroTitle != null) "$macroTitle: " else ""
+                prefix + completedSummaries.joinToString(" • ")
             }
 
-            outcome.addTaskTitle?.let { title ->
-                omniRepo.addTask(title)
-            }
+            if (finalSummary.isNotBlank()) {
+                _uiState.update {
+                    it.copy(
+                        toolFeedback = finalSummary,
+                        pendingNavigationRoute = navRoute ?: it.pendingNavigationRoute
+                    )
+                }
+                refreshDeviceTelemetry()
 
-            outcome.addFinanceEntry?.let { (kind, title, amt) ->
-                omniRepo.addFinanceEntry(kind, title, title, amt)
-            }
-
-            outcome.addShoppingItem?.let { item ->
-                omniRepo.addNoteItem("SHOPPING", item, "Added by command")
-            }
-
-            outcome.saveParkingText?.let { spot ->
-                omniRepo.saveParkingSpot(spot)
-            }
-
-            outcome.startTimerMinutes?.let { mins ->
-                startCountdownTimer(mins)
-            }
-
-            outcome.toggleTorch?.let { on ->
-                val res = suzyTools.toggleFlashlight(on)
-                _uiState.update { it.copy(isFlashlightOn = suzyTools.isTorchOn, toolFeedback = res) }
-            }
-
-            if (outcome.triggerStealthLock && isSessionActive()) {
-                stopSessionInternal("Stealth Panic Lock Active")
-            }
-
-            if (outcome.triggerBossBriefing) {
-                val brief = buildLiveBossBriefingText()
-                _uiState.update { it.copy(toolFeedback = brief) }
-                if (speakResponse) speakTextInGeminiVoice(brief)
-            } else if (speakResponse && outcome.securityBlockedReason == null && outcome.summary.isNotBlank()) {
-                speakTextInGeminiVoice("Done ${settings.value.ownerNickname}! ${outcome.summary}")
-            }
-
-            _uiState.update {
-                it.copy(
-                    toolFeedback = outcome.summary,
-                    pendingNavigationRoute = outcome.navigateToRoute ?: it.pendingNavigationRoute
-                )
+                if (triggerBrief) {
+                    val brief = buildLiveBossBriefingText()
+                    _uiState.update { it.copy(toolFeedback = brief) }
+                    if (speakResponse) speakTextInGeminiVoice(brief)
+                } else if (speakResponse) {
+                    speakTextInGeminiVoice("Done ${workingSettings.ownerNickname}! $finalSummary")
+                }
             }
         }
-        return outcome.summary
+        return previewLabel
     }
 
     private fun buildLiveBossBriefingText(): String {
@@ -811,8 +862,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onToolCall = { callId: String, name: String, args: JSONObject ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
-                val result = if (name.equals("execute_omni_command", ignoreCase = true)) {
-                    val cmd = args.optString("command").ifBlank { args.optString("query") }
+                val result = if (name.equals("execute_omni_command", ignoreCase = true) || name.equals("execute_jarvis_macro_chain", ignoreCase = true)) {
+                    val cmd = args.optString("command_chain").ifBlank { args.optString("command") }.ifBlank { args.optString("query") }
                     executeOmniCommand(cmd, speakResponse = false).ifBlank { "Command processed: $cmd" }
                 } else {
                     val directRes = suzyTools.executeTool(name, args)
