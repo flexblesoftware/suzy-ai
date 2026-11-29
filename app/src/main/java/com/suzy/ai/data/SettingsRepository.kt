@@ -41,7 +41,7 @@ data class SavedTranscript(
 data class SuzySettings(
     val apiKey: String = "",
     val backupApiKey: String = "",
-    val modelId: String = "models/gemini-2.5-flash-native-audio-preview-12-2025",
+    val modelId: String = "models/gemini-3.8-live",
     val voiceName: String = "Aoede",
     val activePersonaName: String = "Suzy",
     val activeMoodId: String = "romantic",
@@ -214,7 +214,7 @@ class SettingsRepository(private val context: Context) {
         SuzySettings(
             apiKey = prefs[Keys.API_KEY] ?: "",
             backupApiKey = prefs[Keys.BACKUP_API_KEY] ?: "",
-            modelId = (prefs[Keys.MODEL_ID] ?: "models/gemini-2.5-flash-native-audio-preview-12-2025").let { if (it.contains("3.8-live")) "models/gemini-2.5-flash-native-audio-preview-12-2025" else it },
+            modelId = prefs[Keys.MODEL_ID]?.ifBlank { "models/gemini-3.8-live" } ?: "models/gemini-3.8-live",
             voiceName = prefs[Keys.VOICE_NAME] ?: "Aoede",
             activePersonaName = personaName,
             activeMoodId = prefs[Keys.ACTIVE_MOOD] ?: "romantic",
@@ -306,7 +306,7 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[Keys.API_KEY] = settings.apiKey.trim()
             prefs[Keys.BACKUP_API_KEY] = settings.backupApiKey.trim()
-            prefs[Keys.MODEL_ID] = settings.modelId.trim().let { if (it.isBlank() || it.contains("3.8-live", ignoreCase = true)) "models/gemini-2.5-flash-native-audio-preview-12-2025" else it }
+            prefs[Keys.MODEL_ID] = settings.modelId.trim().ifBlank { "models/gemini-3.8-live" }
             prefs[Keys.VOICE_NAME] = settings.voiceName.trim()
             prefs[Keys.PERSONA_NAME] = settings.activePersonaName.trim()
             prefs[Keys.ACTIVE_MOOD] = settings.activeMoodId.trim()

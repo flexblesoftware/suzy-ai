@@ -42,10 +42,7 @@ class GeminiLiveClient(
     private var lastSettings: SuzySettings? = null
 
     private fun resolveValidLiveModel(rawId: String): String {
-        val clean = rawId.trim()
-        if (clean.isBlank() || clean.contains("3.8-live", ignoreCase = true)) {
-            return "models/gemini-2.5-flash-native-audio-preview-12-2025"
-        }
+        val clean = rawId.trim().ifBlank { "models/gemini-3.8-live" }
         return if (clean.startsWith("models/")) clean else "models/$clean"
     }
 
@@ -82,7 +79,12 @@ class GeminiLiveClient(
                     val isModelIssue = code == 1008 || reason.contains("not found", ignoreCase = true) || reason.contains("not supported", ignoreCase = true)
                     val prev = lastSettings
                     if (isModelIssue && !fallbackAttempted && prev != null) {
-                        connect(prev.copy(modelId = "models/gemini-2.0-flash-live-001"), isFallback = true)
+                        val nextFallback = if (prev.modelId.contains("3.8", ignoreCase = true)) {
+                            "models/gemini-2.5-flash-native-audio-preview-12-2025"
+                        } else {
+                            "models/gemini-2.0-flash-live-001"
+                        }
+                        connect(prev.copy(modelId = nextFallback), isFallback = true)
                     } else {
                         onError("Gemini Closed ($code): $reason")
                     }

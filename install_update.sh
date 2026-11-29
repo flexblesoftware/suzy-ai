@@ -2,9 +2,9 @@
 set -e
 echo "[1/4] Patching AndroidManifest.xml..."
 python3 patch_manifest_and_push.py
-echo "[2/4] Staging Suzy AI v4.6 Permanent Gemini Live Model Fix..."
+echo "[2/4] Staging Suzy AI v4.7 Complete Update..."
 git add -A
-git commit -m "Suzy AI v4.6: Remove broken gemini-3.8-live preset and add permanent auto-fallback for Gemini Live models" || true
+git commit -m "Suzy AI v4.7: Enable Gemini 3.8 Live with smart auto-fallback, background mic fix & ultra-fast VAD" || true
 echo "[3/4] Pushing to GitHub..."
 git push
 echo "[4/4] Watching GitHub Actions Cloud Build..."
