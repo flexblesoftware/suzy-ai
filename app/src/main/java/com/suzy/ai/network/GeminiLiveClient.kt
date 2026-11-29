@@ -1,5 +1,7 @@
 package com.suzy.ai.network
 
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import com.suzy.ai.data.SuzySettings
 import okhttp3.OkHttpClient
@@ -29,6 +31,8 @@ class GeminiLiveClient(
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     @Volatile
     private var webSocket: WebSocket? = null
 
@@ -36,29 +40,58 @@ class GeminiLiveClient(
     private var setupCompleted = false
 
     @Volatile
-    private var fallbackAttempted = false
+    private var currentTier = 0
 
     @Volatile
     private var lastSettings: SuzySettings? = null
 
-    private fun resolveValidLiveModel(rawId: String): String {
-        val clean = rawId.trim().ifBlank { "models/gemini-3.8-live" }
-        return if (clean.startsWith("models/")) clean else "models/$clean"
+    @Volatile
+    private var activeModelUsed: String = ""
+
+    @Volatile
+    private var isManualDisconnect = false
+
+    private var setupWatchdog: Runnable? = null
+
+    private fun resolveTierConfig(baseModelId: String, tier: Int): Pair<String, Boolean> {
+        val clean = baseModelId.trim().ifBlank { "models/gemini-2.5-flash-native-audio-preview-12-2025" }
+        val normalized = if (clean.startsWith("models/")) clean else "models/$clean"
+        return when (tier) {
+            0 -> normalized to true
+            1 -> "models/gemini-2.5-flash-native-audio-preview-12-2025" to true
+            2 -> "models/gemini-2.5-flash-native-audio-preview-12-2025" to false
+            else -> "models/gemini-2.0-flash-live-001" to false
+        }
     }
 
-    fun connect(settings: SuzySettings, isFallback: Boolean = false) {
-        disconnect()
+    fun connect(settings: SuzySettings, tier: Int = 0) {
+        cancelWatchdog()
+        isManualDisconnect = false
+        try { webSocket?.close(1000, "Switching") } catch (_: Exception) {}
+        webSocket = null
         setupCompleted = false
-        fallbackAttempted = isFallback
+        currentTier = tier
         lastSettings = settings
+
+        val (targetModel, useExtendedConfig) = resolveTierConfig(settings.modelId, tier)
+        activeModelUsed = targetModel
 
         val apiKey = settings.apiKey.trim()
         val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
         val request = Request.Builder().url(url).build()
 
+        // 7-second watchdog: if Google server silently hangs on an invalid model (like 3.8-live), auto-fallback!
+        val watchdog = Runnable {
+            if (!setupCompleted && !isManualDisconnect) {
+                tryNextFallbackOrError("Setup timeout on $targetModel")
+            }
+        }
+        setupWatchdog = watchdog
+        mainHandler.postDelayed(watchdog, 7000L)
+
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                sendSetupPayload(webSocket, settings)
+                sendSetupPayload(webSocket, settings, targetModel, useExtendedConfig)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -69,35 +102,62 @@ class GeminiLiveClient(
                 handleServerJson(bytes.utf8())
             }
 
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                cancelWatchdog()
+                try { webSocket.close(1000, null) } catch (_: Exception) {}
+                if (!isManualDisconnect && code != 1000) {
+                    val detail = reason.ifBlank { "Server closed with code $code" }
+                    if (code == 1007 || code == 1008 || detail.contains("not found", true) || detail.contains("invalid", true) || detail.contains("not supported", true)) {
+                        tryNextFallbackOrError("Gemini ($code): $detail")
+                    } else {
+                        onError("Gemini Closed ($code): $detail")
+                    }
+                }
+            }
+
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                cancelWatchdog()
+                if (isManualDisconnect) return
                 val msg = t.message ?: response?.message ?: "WebSocket connection failed"
-                onError(msg)
+                if (!setupCompleted && currentTier < 3) {
+                    tryNextFallbackOrError(msg)
+                } else {
+                    onError(msg)
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (code != 1000 && reason.isNotBlank()) {
-                    val isModelIssue = code == 1008 || reason.contains("not found", ignoreCase = true) || reason.contains("not supported", ignoreCase = true)
-                    val prev = lastSettings
-                    if (isModelIssue && !fallbackAttempted && prev != null) {
-                        val nextFallback = if (prev.modelId.contains("3.8", ignoreCase = true)) {
-                            "models/gemini-2.5-flash-native-audio-preview-12-2025"
-                        } else {
-                            "models/gemini-2.0-flash-live-001"
-                        }
-                        connect(prev.copy(modelId = nextFallback), isFallback = true)
-                    } else {
-                        onError("Gemini Closed ($code): $reason")
-                    }
-                } else {
+                cancelWatchdog()
+                if (isManualDisconnect) {
+                    onClosed()
+                    return
+                }
+                if (code == 1000) {
                     onClosed()
                 }
             }
         })
     }
 
-    private fun sendSetupPayload(ws: WebSocket, settings: SuzySettings) {
-        val modelName = resolveValidLiveModel(settings.modelId)
+    private fun tryNextFallbackOrError(reason: String) {
+        cancelWatchdog()
+        val prev = lastSettings
+        if (currentTier < 3 && prev != null) {
+            val nextTier = currentTier + 1
+            mainHandler.post {
+                connect(prev, tier = nextTier)
+            }
+        } else {
+            onError(reason)
+        }
+    }
 
+    private fun cancelWatchdog() {
+        setupWatchdog?.let { mainHandler.removeCallbacks(it) }
+        setupWatchdog = null
+    }
+
+    private fun sendSetupPayload(ws: WebSocket, settings: SuzySettings, modelName: String, useExtendedConfig: Boolean) {
         val strictExecutionDirective = "\n\n[CRITICAL DEVICE & APP COMMAND EXECUTION PROTOCOL]:\n" +
             "- Tumhare paas real Android device tools hain (control_flashlight, control_connectivity, control_dnd_mode, control_volume_brightness, accessibility_action, execute_omni_command, execute_jarvis_macro_chain).\n" +
             "- Jab bhi user ek hi sentence mein multiple kaam bole (jaise 'flashlight on karo, DND lagao aur 20 min timer lagao' ya 'night mode / morning mode / focus mode lagao'), toh execute_jarvis_macro_chain tool call karke saare steps ek saath execute karo!\n" +
@@ -118,20 +178,22 @@ class GeminiLiveClient(
                         })
                     })
                 })
-                put("realtimeInputConfig", JSONObject().apply {
-                    put("automaticActivityDetection", JSONObject().apply {
-                        put("disabled", false)
-                        put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                        put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                        put("prefixPaddingMs", 80)
-                        put("silenceDurationMs", 320)
+                if (useExtendedConfig) {
+                    put("realtimeInputConfig", JSONObject().apply {
+                        put("automaticActivityDetection", JSONObject().apply {
+                            put("disabled", false)
+                            put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
+                            put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                            put("prefixPaddingMs", 80)
+                            put("silenceDurationMs", 320)
+                        })
                     })
-                })
+                    put("inputAudioTranscription", JSONObject())
+                    put("outputAudioTranscription", JSONObject())
+                }
                 put("systemInstruction", JSONObject().apply {
                     put("parts", JSONArray().put(JSONObject().put("text", settings.systemPrompt + strictExecutionDirective)))
                 })
-                put("inputAudioTranscription", JSONObject())
-                put("outputAudioTranscription", JSONObject())
                 put("tools", JSONArray().put(JSONObject().apply {
                     put("functionDeclarations", buildToolDeclarations())
                 }))
@@ -159,7 +221,7 @@ class GeminiLiveClient(
                 })
             })
 
-            // 2. Connectivity (Mobile Data, Wi-Fi, Hotspot, Bluetooth, Airplane, Location)
+            // 2. Connectivity
             put(JSONObject().apply {
                 put("name", "control_connectivity")
                 put("description", "Toggle or open mobile data, wifi, personal hotspot, bluetooth, airplane mode, or GPS location.")
@@ -239,10 +301,10 @@ class GeminiLiveClient(
                 })
             })
 
-            // 6. Master Omni-Command Router (Persona switch, ORB morph, Theme skin, Timer, Memory, Udhaar, Navigation, Boss Briefing)
+            // 6. Master Omni-Command Router
             put(JSONObject().apply {
                 put("name", "execute_omni_command")
-                put("description", "Execute any Suzy AI app command such as switching persona (Vikram, Suzy, Zara, Tara), morphing 3D ORB (arc reactor, quantum, eclipse), changing theme (amoled, cyberpunk, zen mode), setting focus timer, saving memory/udhaar/task, or opening any screen.")
+                put("description", "Execute any Suzy AI app command such as switching persona, morphing 3D ORB, changing theme, setting focus timer, saving memory/udhaar/task, or opening any screen.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
@@ -255,10 +317,10 @@ class GeminiLiveClient(
                 })
             })
 
-            // 8. Jarvis Multi-Action Macro & Command Chain Executor
+            // 7. Jarvis Multi-Action Macro & Command Chain Executor
             put(JSONObject().apply {
                 put("name", "execute_jarvis_macro_chain")
-                put("description", "Execute multiple device and app actions in one Jarvis command pipeline (morning mode, night mode, focus mode, hero entry, driving mode, meeting mode, battery saver, or any custom multi-step chain).")
+                put("description", "Execute multiple device and app actions in one Jarvis command pipeline.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
@@ -271,7 +333,7 @@ class GeminiLiveClient(
                 })
             })
 
-            // 7. Battery Status
+            // 8. Battery Status
             put(JSONObject().apply {
                 put("name", "get_battery_status")
                 put("description", "Check phone battery percentage, charging status, and temperature.")
@@ -286,17 +348,21 @@ class GeminiLiveClient(
             if (root.has("error")) {
                 val errObj = root.optJSONObject("error")
                 val errMsg = errObj?.optString("message").orEmpty().ifBlank { root.optString("error") }
-                onError("Gemini API Error: $errMsg")
+                if (!setupCompleted) {
+                    tryNextFallbackOrError("Gemini API Error: $errMsg")
+                } else {
+                    onError("Gemini API Error: $errMsg")
+                }
                 return
             }
 
             if (root.has("setupComplete") && !setupCompleted) {
+                cancelWatchdog()
                 setupCompleted = true
                 onConnected()
                 return
             }
 
-            // Handle Function / Tool Calls from Gemini Live
             val toolCall = root.optJSONObject("toolCall")
             if (toolCall != null) {
                 val calls = toolCall.optJSONArray("functionCalls")
@@ -319,21 +385,18 @@ class GeminiLiveClient(
                 onInterrupted()
             }
 
-            // User Speech Transcription (real-time voice command fallback interceptor!)
             val inputTx = serverContent.optJSONObject("inputTranscription")
             val userSpoken = inputTx?.optString("text").orEmpty()
             if (userSpoken.isNotBlank()) {
                 onUserSpeechOutput(userSpoken)
             }
 
-            // AI Speech Transcription
             val outputTx = serverContent.optJSONObject("outputTranscription")
             val aiCaption = outputTx?.optString("text").orEmpty()
             if (aiCaption.isNotBlank()) {
                 onTextOutput(aiCaption)
             }
 
-            // Audio & Text Model Turn Parts
             val modelTurn = serverContent.optJSONObject("modelTurn")
             val parts = modelTurn?.optJSONArray("parts")
             if (parts != null) {
@@ -406,6 +469,8 @@ class GeminiLiveClient(
     }
 
     fun disconnect() {
+        isManualDisconnect = true
+        cancelWatchdog()
         setupCompleted = false
         try {
             webSocket?.close(1000, "Session closed")
