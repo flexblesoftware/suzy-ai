@@ -188,6 +188,8 @@ class GeminiLiveClient(
                             put("silenceDurationMs", 320)
                         })
                     })
+                }
+                if (currentTier <= 2) {
                     put("inputAudioTranscription", JSONObject())
                     put("outputAudioTranscription", JSONObject())
                 }

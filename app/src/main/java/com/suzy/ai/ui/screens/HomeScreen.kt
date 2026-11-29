@@ -1,5 +1,6 @@
 package com.suzy.ai.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -188,7 +189,8 @@ fun HomeScreen(
     onPrepareMicForVoiceprint: (Boolean) -> Unit,
     onYieldMicManually: () -> Unit,
     onLogSecurityEvent: (String, String, String) -> Unit,
-    onOpenSettings: (Int) -> Unit
+    onOpenSettings: (Int) -> Unit,
+    onExitApp: () -> Unit = {}
 ) {
     ActiveUiStyleHolder.skinId = settings.uiThemeSkin
     ActiveUiStyleHolder.cornerRadiusDp = settings.cornerRadiusDp
@@ -196,6 +198,53 @@ fun HomeScreen(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var activeHubModuleId by remember { mutableStateOf<String?>(null) }
+    var showExitConfirmDialog by remember { mutableStateOf(false) }
+
+    BackHandler {
+        when {
+            selectedTab == 4 && activeHubModuleId != null -> activeHubModuleId = null
+            selectedTab != 0 -> selectedTab = 0
+            else -> showExitConfirmDialog = true
+        }
+    }
+
+    if (showExitConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showExitConfirmDialog = false },
+            containerColor = Color(0xFF101226),
+            title = {
+                Text(
+                    text = "Exit Suzy AI?",
+                    color = TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Kya aap Suzy AI se bahar nikalna chahte hain?",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showExitConfirmDialog = false
+                        onExitApp()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                ) {
+                    Text("EXIT APP", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExitConfirmDialog = false }) {
+                    Text("CANCEL", color = NeonCyan, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
 
     LaunchedEffect(uiState.pendingNavigationRoute) {
         val route = uiState.pendingNavigationRoute ?: return@LaunchedEffect

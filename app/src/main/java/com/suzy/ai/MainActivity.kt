@@ -202,7 +202,8 @@ class MainActivity : ComponentActivity() {
                         onOpenSettings = { studioSec ->
                             initialStudioSection = studioSec
                             showSettings = true
-                        }
+                        },
+                        onExitApp = { finish() }
                     )
                 }
             }

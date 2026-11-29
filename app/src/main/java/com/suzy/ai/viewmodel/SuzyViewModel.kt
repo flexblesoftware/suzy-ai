@@ -218,6 +218,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
     private var timerJob: Job? = null
     private var countdownJob: Job? = null
+    private var speechCommandJob: Job? = null
     private var sessionStartMillis: Long = 0L
     private val sessionTurnLines = mutableListOf<String>()
     private val userSpeechBuffer = StringBuilder()
@@ -892,12 +893,15 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             onUserSpeechOutput = { spokenChunk ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
                 userSpeechBuffer.append(spokenChunk)
-                val fullSpoken = userSpeechBuffer.toString().trim()
-                if (fullSpoken.length >= 4 && !fullSpoken.equals(lastExecutedVoiceUtterance, ignoreCase = true)) {
-                    val execSummary = executeOmniCommand(fullSpoken, speakResponse = false)
-                    if (execSummary.isNotBlank()) {
+                speechCommandJob?.cancel()
+                speechCommandJob = viewModelScope.launch {
+                    delay(650L)
+                    if (gen != sessionGeneration) return@launch
+                    val fullSpoken = userSpeechBuffer.toString().trim()
+                    if (fullSpoken.length >= 4 && !fullSpoken.equals(lastExecutedVoiceUtterance, ignoreCase = true)) {
                         lastExecutedVoiceUtterance = fullSpoken
                         userSpeechBuffer.clear()
+                        executeOmniCommand(fullSpoken, speakResponse = false)
                         refreshDeviceTelemetry()
                     }
                 }
@@ -932,6 +936,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onTurnComplete = {
                 if (gen != sessionGeneration) return@GeminiLiveClient
+                userSpeechBuffer.clear()
+                lastExecutedVoiceUtterance = ""
                 val activeName = targetSettings.activePersonaName
                 val caption = _uiState.value.liveCaption.trim()
                 if (caption.isNotBlank()) {

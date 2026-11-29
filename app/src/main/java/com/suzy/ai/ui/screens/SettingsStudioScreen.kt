@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -91,6 +92,10 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var activeSection by remember { mutableIntStateOf(initialStudioSection) }
+
+    BackHandler {
+        if (activeSection != 0) activeSection = 0 else onBack()
+    }
 
     // Draft state synchronized with current settings
     var apiKey by remember(current) { mutableStateOf(current.apiKey) }
