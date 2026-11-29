@@ -589,6 +589,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
     fun prepareMicForVoiceprintRecording(recording: Boolean) {
         isRecordingVoiceprint = recording
+        externalMicGuard.isSuzyActivelyRecording = recording || isSessionActive()
         if (recording) {
             CallAnnouncerService.stopGuard(appContext)
             _uiState.update { it.copy(isWakeWordListening = false) }
@@ -783,26 +784,32 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             onConnected = {
                 if (gen != sessionGeneration) return@GeminiLiveClient
                 val activeName = targetSettings.activePersonaName
+                externalMicGuard.isSuzyActivelyRecording = true
                 AnnouncerStateBridge.isLiveCallSessionActive = true
-                CallAnnouncerService.syncWakeWordState(appContext)
+                CallAnnouncerService.stopGuard(appContext)
                 startCallTimer()
+                audioEngine.isMuted = false
                 audioEngine.setSpeakerphone(_uiState.value.isSpeakerOn)
                 audioEngine.playUiChime(true)
                 audioEngine.startPlayback()
-                audioEngine.startRecording(
-                    onAudioChunk = { pcm ->
-                        if (gen == sessionGeneration) {
-                            liveClient?.sendPcmAudio(pcm)
-                        }
-                    },
-                    onAmplitude = { amp ->
-                        if (gen == sessionGeneration) {
-                            _uiState.update { cur ->
-                                if (cur.state == SuzyState.LISTENING) cur.copy(amplitude = amp) else cur
+                viewModelScope.launch {
+                    delay(180L) // Let Android AudioFlinger release wake-word SpeechRecognizer mic cleanly
+                    if (gen != sessionGeneration) return@launch
+                    audioEngine.startRecording(
+                        onAudioChunk = { pcm ->
+                            if (gen == sessionGeneration && !_uiState.value.isMuted) {
+                                liveClient?.sendPcmAudio(pcm)
+                            }
+                        },
+                        onAmplitude = { amp ->
+                            if (gen == sessionGeneration) {
+                                _uiState.update { cur ->
+                                    if (cur.state == SuzyState.LISTENING) cur.copy(amplitude = amp) else cur
+                                }
                             }
                         }
-                    }
-                )
+                    )
+                }
                 _uiState.update {
                     it.copy(
                         state = SuzyState.LISTENING,
@@ -908,6 +915,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onError = { err ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
+                externalMicGuard.isSuzyActivelyRecording = false
                 AnnouncerStateBridge.isLiveCallSessionActive = false
                 audioEngine.releaseAll()
                 persistCurrentTranscriptIfAny()
@@ -920,6 +928,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onClosed = {
                 if (gen != sessionGeneration) return@GeminiLiveClient
+                externalMicGuard.isSuzyActivelyRecording = false
                 AnnouncerStateBridge.isLiveCallSessionActive = false
                 audioEngine.releaseAll()
                 persistCurrentTranscriptIfAny()
@@ -962,8 +971,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         }
         val gen = ++sessionGeneration
         pendingWakeGreetingPrompt = initialWakePrompt
+        externalMicGuard.isSuzyActivelyRecording = true
         AnnouncerStateBridge.isLiveCallSessionActive = true
-        CallAnnouncerService.syncWakeWordState(appContext)
+        CallAnnouncerService.stopGuard(appContext)
 
         liveClient?.disconnect()
         audioEngine.flushPlayback()
@@ -975,6 +985,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 statusText = "${baseSettings.activePersonaName} connect ho rahi hai...",
                 liveCaption = "",
                 lastCaption = "",
+                isMuted = false,
                 isWakeWordListening = false
             )
         }
@@ -998,6 +1009,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     private fun stopSessionInternal(statusOverride: String) {
         ++sessionGeneration
         pendingWakeGreetingPrompt = null
+        externalMicGuard.isSuzyActivelyRecording = false
         AnnouncerStateBridge.isLiveCallSessionActive = false
         audioEngine.playUiChime(false)
         liveClient?.disconnect()

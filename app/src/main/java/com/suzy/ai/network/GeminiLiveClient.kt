@@ -62,7 +62,11 @@ class GeminiLiveClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                onClosed()
+                if (code != 1000 && reason.isNotBlank()) {
+                    onError("Gemini Closed ($code): $reason")
+                } else {
+                    onClosed()
+                }
             }
         })
     }
@@ -237,10 +241,6 @@ class GeminiLiveClient(
             put(JSONObject().apply {
                 put("name", "get_battery_status")
                 put("description", "Check phone battery percentage, charging status, and temperature.")
-                put("parameters", JSONObject().apply {
-                    put("type", "OBJECT")
-                    put("properties", JSONObject())
-                })
             })
         }
     }
@@ -248,6 +248,13 @@ class GeminiLiveClient(
     private fun handleServerJson(raw: String) {
         try {
             val root = JSONObject(raw)
+
+            if (root.has("error")) {
+                val errObj = root.optJSONObject("error")
+                val errMsg = errObj?.optString("message").orEmpty().ifBlank { root.optString("error") }
+                onError("Gemini API Error: $errMsg")
+                return
+            }
 
             if (root.has("setupComplete") && !setupCompleted) {
                 setupCompleted = true

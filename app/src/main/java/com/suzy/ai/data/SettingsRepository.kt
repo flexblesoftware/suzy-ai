@@ -41,7 +41,7 @@ data class SavedTranscript(
 data class SuzySettings(
     val apiKey: String = "",
     val backupApiKey: String = "",
-    val modelId: String = "models/gemini-3.8-live",
+    val modelId: String = "models/gemini-2.5-flash-native-audio-preview-12-2025",
     val voiceName: String = "Aoede",
     val activePersonaName: String = "Suzy",
     val activeMoodId: String = "romantic",
@@ -214,7 +214,7 @@ class SettingsRepository(private val context: Context) {
         SuzySettings(
             apiKey = prefs[Keys.API_KEY] ?: "",
             backupApiKey = prefs[Keys.BACKUP_API_KEY] ?: "",
-            modelId = prefs[Keys.MODEL_ID] ?: "models/gemini-3.8-live",
+            modelId = (prefs[Keys.MODEL_ID] ?: "models/gemini-2.5-flash-native-audio-preview-12-2025").let { if (it.contains("3.8-live")) "models/gemini-2.5-flash-native-audio-preview-12-2025" else it },
             voiceName = prefs[Keys.VOICE_NAME] ?: "Aoede",
             activePersonaName = personaName,
             activeMoodId = prefs[Keys.ACTIVE_MOOD] ?: "romantic",
