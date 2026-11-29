@@ -181,6 +181,10 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
     @Volatile
     private var isRecordingVoiceprint: Boolean = false
+    @Volatile
+    private var isAppInForeground: Boolean = true
+    private var lastUiAmpUpdateMs: Long = 0L
+
     private val externalMicGuard = ExternalMicCoexistenceGuard(appContext, viewModelScope) { yielded, reason ->
         _uiState.update { it.copy(isExternalMicYielded = yielded, externalMicReason = reason) }
         if (yielded) {
@@ -189,7 +193,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 _uiState.update { it.copy(isWakeWordListening = false, statusText = reason) }
             }
         } else {
-            if (settings.value.backgroundGuardEnabled && !isRecordingVoiceprint) {
+            // ONLY resume wake-word mic when Suzy is in foreground (prevents blocking Gemini/Claude mic in background!)
+            if (isAppInForeground && settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled && !isRecordingVoiceprint && !isSessionActive()) {
                 CallAnnouncerService.startGuard(appContext)
                 refreshGuardAndPermissions()
                 _uiState.update {
@@ -429,7 +434,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                     if (idx < steps.lastIndex && JarvisMacroEngine.requiresAccessibilityCooldown(step)) {
                         delay(1650L)
                     } else if (idx < steps.lastIndex && steps.size > 1) {
-                        delay(180L)
+                        delay(80L)
                     }
                 }
             }
@@ -604,8 +609,27 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     }
 
     fun onAppMovedToBackground() {
+        isAppInForeground = false
         if (settings.value.externalMicCoexistenceEnabled && !isSessionActive() && !isRecordingVoiceprint) {
-            externalMicGuard.triggerManualYield(6, "Background Mic Cooldown")
+            // Immediately release hardware mic completely so Gemini, Claude, WhatsApp work with 0% conflict
+            CallAnnouncerService.stopGuard(appContext)
+            _uiState.update {
+                it.copy(
+                    isWakeWordListening = false,
+                    isExternalMicYielded = true,
+                    externalMicReason = "Mic Released (Background Safe for Gemini/Claude)"
+                )
+            }
+        }
+    }
+
+    fun onAppReturnedToForeground() {
+        isAppInForeground = true
+        if (!isSessionActive() && !isRecordingVoiceprint) {
+            _uiState.update { it.copy(isExternalMicYielded = false, externalMicReason = "") }
+            if (settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled) {
+                CallAnnouncerService.startGuard(appContext)
+            }
         }
     }
 
@@ -630,7 +654,10 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
     fun syncBackgroundGuard(enabled: Boolean) {
         externalMicGuard.enabled = settings.value.externalMicCoexistenceEnabled
-        if (enabled && !externalMicGuard.isYieldedToExternalApp && !isRecordingVoiceprint) {
+        val allowMic = enabled && settings.value.wakeWordEnabled &&
+            (isAppInForeground || !settings.value.externalMicCoexistenceEnabled) &&
+            !externalMicGuard.isYieldedToExternalApp && !isRecordingVoiceprint && !isSessionActive()
+        if (allowMic) {
             CallAnnouncerService.startGuard(appContext)
         } else {
             CallAnnouncerService.stopGuard(appContext)
@@ -793,7 +820,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 audioEngine.playUiChime(true)
                 audioEngine.startPlayback()
                 viewModelScope.launch {
-                    delay(180L) // Let Android AudioFlinger release wake-word SpeechRecognizer mic cleanly
+                    delay(80L) // Let Android AudioFlinger release wake-word SpeechRecognizer mic cleanly
                     if (gen != sessionGeneration) return@launch
                     audioEngine.startRecording(
                         onAudioChunk = { pcm ->
@@ -837,13 +864,19 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onAudioOutput = { pcm ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
-                val activeName = targetSettings.activePersonaName
-                _uiState.update {
-                    it.copy(state = SuzyState.SPEAKING, statusText = "$activeName bol rahi hai...")
+                if (_uiState.value.state != SuzyState.SPEAKING) {
+                    val activeName = targetSettings.activePersonaName
+                    _uiState.update {
+                        it.copy(state = SuzyState.SPEAKING, statusText = "$activeName bol rahi hai...")
+                    }
                 }
                 audioEngine.playPcmChunk(pcm) { amp ->
                     if (gen == sessionGeneration) {
-                        _uiState.update { it.copy(amplitude = amp) }
+                        val now = System.currentTimeMillis()
+                        if (now - lastUiAmpUpdateMs >= 45L) {
+                            lastUiAmpUpdateMs = now
+                            _uiState.update { it.copy(amplitude = amp) }
+                        }
                     }
                 }
             },

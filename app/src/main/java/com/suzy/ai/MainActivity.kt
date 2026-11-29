@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
                 val updateState by updateManager.state.collectAsState()
 
                 LaunchedEffect(resumeTick) {
+                    vm.onAppReturnedToForeground()
                     vm.refreshGuardAndPermissions()
                     vm.refreshDeviceTelemetry()
                 }
