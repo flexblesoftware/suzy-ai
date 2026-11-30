@@ -222,7 +222,7 @@ fun HomeScreen(
             },
             text = {
                 Text(
-                    text = "Kya aap Suzy AI se bahar nikalna chahte hain?",
+                    text = "Are you sure you want to exit Suzy AI?",
                     color = TextSecondary,
                     fontSize = 13.sp
                 )
@@ -639,7 +639,7 @@ private fun OrbTab(
                         Spacer(modifier = Modifier.height(3.dp))
                         Box(modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp, max = 56.dp).verticalScroll(captionScrollState)) {
                             Text(
-                                text = captionToShow.ifBlank { "Baat shuru karo, live transcript yahan dikhega..." },
+                                text = captionToShow.ifBlank { "Start speaking — live transcript will appear here..." },
                                 color = if (captionToShow.isBlank()) TextSecondary else TextPrimary,
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp,

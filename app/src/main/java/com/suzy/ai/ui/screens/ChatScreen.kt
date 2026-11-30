@@ -158,7 +158,7 @@ fun ChatScreen(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Voice-enabled chat • App ke saare commands yahin se bhi follow honge",
+                    text = "Provider: ${settings.chatProvider.uppercase()} • Model: ${settings.chatModelId}",
                     color = TextSecondary,
                     fontSize = 10.sp
                 )
@@ -363,7 +363,7 @@ fun ChatScreen(
             ) {
                 CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = NeonPink)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("${settings.activePersonaName} likh rahi hai...", color = NeonPink, fontSize = 11.sp)
+                Text("${settings.activePersonaName} is typing...", color = NeonPink, fontSize = 11.sp)
             }
         }
 
@@ -403,7 +403,7 @@ fun ChatScreen(
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },
-                placeholder = { Text("Message ya command likho...", fontSize = 12.sp) },
+                placeholder = { Text("Type a message or command...", fontSize = 12.sp) },
                 maxLines = 3,
                 modifier = Modifier.weight(1f)
             )

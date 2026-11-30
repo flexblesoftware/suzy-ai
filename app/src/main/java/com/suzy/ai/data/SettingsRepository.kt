@@ -1,6 +1,7 @@
 package com.suzy.ai.data
 
 import android.content.Context
+import com.suzy.ai.security.SecureKeyStore
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.ui.graphics.Color
@@ -42,6 +43,17 @@ data class SuzySettings(
     val apiKey: String = "",
     val backupApiKey: String = "",
     val modelId: String = "models/gemini-3.8-live",
+    // Chat AI Providers (Groq / OpenRouter / Custom OpenAI-compatible — Gemini excluded from Chat)
+    val chatProvider: String = "groq",
+    val chatModelId: String = "llama-3.3-70b-versatile",
+    val groqApiKey: String = "",
+    val openRouterApiKey: String = "",
+    val customChatBaseUrl: String = "",
+    val customChatApiKey: String = "",
+    val conversationLanguage: String = "Hinglish (hi-en)",
+    val githubRepoOwner: String = "",
+    val githubRepoName: String = "",
+    val mandatoryUpdateGateEnabled: Boolean = true,
     val voiceName: String = "Aoede",
     val activePersonaName: String = "Suzy",
     val activeMoodId: String = "romantic",
@@ -127,6 +139,16 @@ class SettingsRepository(private val context: Context) {
         val API_KEY = stringPreferencesKey("api_key")
         val BACKUP_API_KEY = stringPreferencesKey("backup_api_key")
         val MODEL_ID = stringPreferencesKey("model_id")
+        val CHAT_PROVIDER = stringPreferencesKey("chat_provider_v6")
+        val CHAT_MODEL_ID = stringPreferencesKey("chat_model_id_v6")
+        val GROQ_API_KEY = stringPreferencesKey("groq_api_key_v6")
+        val OPENROUTER_API_KEY = stringPreferencesKey("openrouter_api_key_v6")
+        val CUSTOM_CHAT_BASE_URL = stringPreferencesKey("custom_chat_base_url_v6")
+        val CUSTOM_CHAT_API_KEY = stringPreferencesKey("custom_chat_api_key_v6")
+        val CONVERSATION_LANG = stringPreferencesKey("conversation_lang_v6")
+        val GITHUB_OWNER = stringPreferencesKey("github_owner_v6")
+        val GITHUB_REPO = stringPreferencesKey("github_repo_v6")
+        val MANDATORY_UPDATE_GATE = booleanPreferencesKey("mandatory_update_gate_v6")
         val VOICE_NAME = stringPreferencesKey("voice_name")
         val PERSONA_NAME = stringPreferencesKey("persona_name")
         val ACTIVE_MOOD = stringPreferencesKey("active_mood")
@@ -212,9 +234,19 @@ class SettingsRepository(private val context: Context) {
         val resolvedPrompt = SuzyCatalog.resolveHardcodedPrompt(personaName, storedPrompt)
 
         SuzySettings(
-            apiKey = prefs[Keys.API_KEY] ?: "",
-            backupApiKey = prefs[Keys.BACKUP_API_KEY] ?: "",
+            apiKey = SecureKeyStore.decrypt(prefs[Keys.API_KEY] ?: ""),
+            backupApiKey = SecureKeyStore.decrypt(prefs[Keys.BACKUP_API_KEY] ?: ""),
             modelId = prefs[Keys.MODEL_ID]?.ifBlank { "models/gemini-3.8-live" } ?: "models/gemini-3.8-live",
+            chatProvider = prefs[Keys.CHAT_PROVIDER] ?: "groq",
+            chatModelId = prefs[Keys.CHAT_MODEL_ID] ?: "llama-3.3-70b-versatile",
+            groqApiKey = SecureKeyStore.decrypt(prefs[Keys.GROQ_API_KEY] ?: ""),
+            openRouterApiKey = SecureKeyStore.decrypt(prefs[Keys.OPENROUTER_API_KEY] ?: ""),
+            customChatBaseUrl = prefs[Keys.CUSTOM_CHAT_BASE_URL] ?: "",
+            customChatApiKey = SecureKeyStore.decrypt(prefs[Keys.CUSTOM_CHAT_API_KEY] ?: ""),
+            conversationLanguage = prefs[Keys.CONVERSATION_LANG] ?: "Hinglish (hi-en)",
+            githubRepoOwner = prefs[Keys.GITHUB_OWNER] ?: "",
+            githubRepoName = prefs[Keys.GITHUB_REPO] ?: "",
+            mandatoryUpdateGateEnabled = prefs[Keys.MANDATORY_UPDATE_GATE] ?: true,
             voiceName = prefs[Keys.VOICE_NAME] ?: "Aoede",
             activePersonaName = personaName,
             activeMoodId = prefs[Keys.ACTIVE_MOOD] ?: "romantic",
@@ -304,9 +336,19 @@ class SettingsRepository(private val context: Context) {
             settings.systemPrompt
         )
         context.dataStore.edit { prefs ->
-            prefs[Keys.API_KEY] = settings.apiKey.trim()
-            prefs[Keys.BACKUP_API_KEY] = settings.backupApiKey.trim()
+            prefs[Keys.API_KEY] = SecureKeyStore.encrypt(settings.apiKey.trim())
+            prefs[Keys.BACKUP_API_KEY] = SecureKeyStore.encrypt(settings.backupApiKey.trim())
             prefs[Keys.MODEL_ID] = settings.modelId.trim().ifBlank { "models/gemini-3.8-live" }
+            prefs[Keys.CHAT_PROVIDER] = settings.chatProvider.trim().ifBlank { "groq" }
+            prefs[Keys.CHAT_MODEL_ID] = settings.chatModelId.trim().ifBlank { "llama-3.3-70b-versatile" }
+            prefs[Keys.GROQ_API_KEY] = SecureKeyStore.encrypt(settings.groqApiKey.trim())
+            prefs[Keys.OPENROUTER_API_KEY] = SecureKeyStore.encrypt(settings.openRouterApiKey.trim())
+            prefs[Keys.CUSTOM_CHAT_BASE_URL] = settings.customChatBaseUrl.trim()
+            prefs[Keys.CUSTOM_CHAT_API_KEY] = SecureKeyStore.encrypt(settings.customChatApiKey.trim())
+            prefs[Keys.CONVERSATION_LANG] = settings.conversationLanguage.trim().ifBlank { "Hinglish (hi-en)" }
+            prefs[Keys.GITHUB_OWNER] = settings.githubRepoOwner.trim()
+            prefs[Keys.GITHUB_REPO] = settings.githubRepoName.trim()
+            prefs[Keys.MANDATORY_UPDATE_GATE] = settings.mandatoryUpdateGateEnabled
             prefs[Keys.VOICE_NAME] = settings.voiceName.trim()
             prefs[Keys.PERSONA_NAME] = settings.activePersonaName.trim()
             prefs[Keys.ACTIVE_MOOD] = settings.activeMoodId.trim()

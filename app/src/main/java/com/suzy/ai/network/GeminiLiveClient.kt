@@ -141,15 +141,8 @@ class GeminiLiveClient(
 
     private fun tryNextFallbackOrError(reason: String) {
         cancelWatchdog()
-        val prev = lastSettings
-        if (currentTier < 3 && prev != null) {
-            val nextTier = currentTier + 1
-            mainHandler.post {
-                connect(prev, tier = nextTier)
-            }
-        } else {
-            onError(reason)
-        }
+        val modelUsed = activeModelUsed.ifBlank { "selected model" }
+        onError("Model '$modelUsed' rejected or timed out ($reason). No silent substitution performed — please explicitly select an officially supported Live model (e.g. models/gemini-2.5-flash-native-audio-preview-12-2025) in Settings > Gemini Live Voice.")
     }
 
     private fun cancelWatchdog() {

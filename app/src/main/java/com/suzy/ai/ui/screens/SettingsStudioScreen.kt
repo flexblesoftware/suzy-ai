@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.suzy.ai.BuildConfig
 import com.suzy.ai.data.SuzyCatalog
 import com.suzy.ai.data.SuzySettings
+import com.suzy.ai.network.OpenAiCompatChatClient
 import com.suzy.ai.ui.components.GlassBackground
 import com.suzy.ai.ui.components.GlassCard
 import com.suzy.ai.ui.theme.NeonCyan
@@ -102,6 +103,16 @@ fun SettingsScreen(
     var backupApiKey by remember(current) { mutableStateOf(current.backupApiKey) }
     var modelId by remember(current) { mutableStateOf(current.modelId) }
     var showKey by remember { mutableStateOf(false) }
+
+    var chatProvider by remember(current) { mutableStateOf(current.chatProvider) }
+    var chatModelId by remember(current) { mutableStateOf(current.chatModelId) }
+    var groqApiKey by remember(current) { mutableStateOf(current.groqApiKey) }
+    var openRouterApiKey by remember(current) { mutableStateOf(current.openRouterApiKey) }
+    var customChatBaseUrl by remember(current) { mutableStateOf(current.customChatBaseUrl) }
+    var customChatApiKey by remember(current) { mutableStateOf(current.customChatApiKey) }
+    var githubRepoOwner by remember(current) { mutableStateOf(current.githubRepoOwner) }
+    var githubRepoName by remember(current) { mutableStateOf(current.githubRepoName) }
+    var mandatoryUpdateGate by remember(current) { mutableStateOf(current.mandatoryUpdateGateEnabled) }
 
     var voiceName by remember(current) { mutableStateOf(current.voiceName) }
     var personaName by remember(current) { mutableStateOf(current.activePersonaName) }
@@ -154,6 +165,15 @@ fun SettingsScreen(
                 apiKey = apiKey,
                 backupApiKey = backupApiKey,
                 modelId = modelId,
+                chatProvider = chatProvider,
+                chatModelId = chatModelId,
+                groqApiKey = groqApiKey,
+                openRouterApiKey = openRouterApiKey,
+                customChatBaseUrl = customChatBaseUrl,
+                customChatApiKey = customChatApiKey,
+                githubRepoOwner = githubRepoOwner,
+                githubRepoName = githubRepoName,
+                mandatoryUpdateGateEnabled = mandatoryUpdateGate,
                 voiceName = voiceName,
                 activePersonaName = cleanName,
                 customNote = customNote,
@@ -198,7 +218,7 @@ fun SettingsScreen(
     }
 
     val studios = listOf(
-        StudioCategory(1, "1. Gemini Engine & API Studio", "Primary + Backup API Keys, Gemini 3.8 / 2.5 / 2.0 Live", Icons.Rounded.AutoAwesome, NeonCyan),
+        StudioCategory(1, "1. Chat Providers & Gemini Live Studio", "Primary + Backup API Keys, Gemini 3.8 / 2.5 / 2.0 Live", Icons.Rounded.AutoAwesome, NeonCyan),
         StudioCategory(2, "2. Voice & Audio Pipeline Tuning", "12 Female + 4 Male Hero Voices, Ear Sensor, Boost", Icons.Rounded.RecordVoiceOver, NeonPink),
         StudioCategory(3, "3. Persona & Behavior Studio", "Suzy, Vikram South Hero, Zara, Tara & Custom Note", Icons.Rounded.Face, NeonPurple),
         StudioCategory(4, "4. ORB, Theme & HUD Customizer", "6 ORB Shaders, 6 UI Skins, Zen Mode & Corners", Icons.Rounded.Palette, Color(0xFFF59E0B)),
@@ -238,7 +258,7 @@ fun SettingsScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (activeSection == 0) "Har setting category ka dedicated full-screen studio" else "Save dabate hi live app & voice mein apply hoga",
+                        text = if (activeSection == 0) "Dedicated studio for every system category" else "Changes apply immediately on save",
                         color = NeonCyan,
                         fontSize = 11.sp
                     )
@@ -304,7 +324,86 @@ fun SettingsScreen(
                                         FilterChip(selected = modelId.equals(id, true), onClick = { modelId = id }, label = { Text(label, fontSize = 11.sp) })
                                     }
                                 }
-                                OutlinedTextField(value = modelId, onValueChange = { modelId = it }, label = { Text("Custom Model ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = modelId, onValueChange = { modelId = it }, label = { Text("Live Voice Model ID (Strict — No Silent Substitution)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text("CHAT AI PROVIDERS (GEMINI EXCLUDED FROM CHAT)", color = NeonPink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    OpenAiCompatChatClient.providers.forEach { p ->
+                                        FilterChip(
+                                            selected = chatProvider.equals(p.id, true),
+                                            onClick = {
+                                                chatProvider = p.id
+                                                if (chatModelId.isBlank()) chatModelId = p.defaultModel
+                                            },
+                                            label = { Text(p.label, fontSize = 11.sp) }
+                                        )
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = chatModelId,
+                                    onValueChange = { chatModelId = it },
+                                    label = { Text("Active Chat Model ID") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = groqApiKey,
+                                    onValueChange = { groqApiKey = it },
+                                    label = { Text("Groq API Key (Keystore Encrypted)") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = openRouterApiKey,
+                                    onValueChange = { openRouterApiKey = it },
+                                    label = { Text("OpenRouter API Key (Keystore Encrypted)") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = customChatBaseUrl,
+                                    onValueChange = { customChatBaseUrl = it },
+                                    label = { Text("Custom OpenAI-Compatible Base URL") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = customChatApiKey,
+                                    onValueChange = { customChatApiKey = it },
+                                    label = { Text("Custom Chat API Key (Keystore Encrypted)") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text("GITHUB RELEASE UPDATE CONFIG", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = githubRepoOwner,
+                                        onValueChange = { githubRepoOwner = it },
+                                        label = { Text("GitHub Owner") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = githubRepoName,
+                                        onValueChange = { githubRepoName = it },
+                                        label = { Text("Repository Name") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Mandatory Stable Update Gate", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("Require update before normal navigation when a new stable release is available", color = TextSecondary, fontSize = 10.sp)
+                                    }
+                                    Switch(checked = mandatoryUpdateGate, onCheckedChange = { mandatoryUpdateGate = it })
+                                }
                             }
                         }
                     }

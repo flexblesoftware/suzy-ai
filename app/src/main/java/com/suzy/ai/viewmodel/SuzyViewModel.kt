@@ -30,7 +30,7 @@ import com.suzy.ai.data.SecurityAuditItem
 import com.suzy.ai.data.SettingsRepository
 import com.suzy.ai.data.SuzyCatalog
 import com.suzy.ai.data.SuzySettings
-import com.suzy.ai.network.GeminiChatClient
+import com.suzy.ai.network.OpenAiCompatChatClient
 import com.suzy.ai.network.GeminiLiveClient
 import com.suzy.ai.service.AnnouncedEventRecord
 import com.suzy.ai.service.AnnouncerStateBridge
@@ -499,14 +499,13 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             _uiState.update { it.copy(isChatSending = true) }
 
             val enriched = buildEnrichedSettings(currentSet)
-            val result = GeminiChatClient.sendMessage(
+            val result = OpenAiCompatChatClient.sendMessageStreaming(
                 settings = currentSet,
                 systemInstruction = enriched.systemPrompt,
                 history = chatMessages.value,
                 userMessage = if (executedSummary.isNotBlank()) {
                     "$cleanText\n[SYSTEM NOTE: App already executed: $executedSummary. Confirm naturally in your persona style.]"
-                } else cleanText,
-                imageBase64 = imageBase64
+                } else cleanText
             )
 
             _uiState.update { it.copy(isChatSending = false) }
@@ -521,9 +520,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 },
                 onFailure = { err ->
                     val fallback = if (executedSummary.isNotBlank()) {
-                        "Command execute ho gaya (${executedSummary}), lekin AI text server se connect nahi ho paya: ${err.message}"
+                        "Command executed ($executedSummary), but Chat provider failed: ${err.message}"
                     } else {
-                        "Connection issue: ${err.message}. Kripya Settings mein Gemini API Key check karein."
+                        "Chat provider error: ${err.message}"
                     }
                     omniRepo.appendChatMessage(
                         role = "model",
@@ -688,7 +687,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 it.copy(
                     isPinging = false,
                     pingMs = if (ms > 0) ms else null,
-                    toolFeedback = if (ms > 0) "Gemini Live Server Ping: ${ms}ms (Ultra-Fast)" else "Ping timeout — internet check karein"
+                    toolFeedback = if (ms > 0) "Gemini Live Server Ping: ${ms}ms (Ultra-Fast)" else "Ping timeout — please check your internet connection"
                 )
             }
         }
@@ -843,14 +842,14 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 _uiState.update {
                     it.copy(
                         state = SuzyState.LISTENING,
-                        statusText = "$activeName sun rahi hai...",
+                        statusText = "$activeName is listening...",
                         isWakeWordListening = false
                     )
                 }
                 CallServiceBridge.updateNotification(
                     appContext,
                     activeName,
-                    "$activeName sun rahi hai...",
+                    "$activeName is listening...",
                     _uiState.value.isMuted
                 )
 
@@ -870,7 +869,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 if (_uiState.value.state != SuzyState.SPEAKING) {
                     val activeName = targetSettings.activePersonaName
                     _uiState.update {
-                        it.copy(state = SuzyState.SPEAKING, statusText = "$activeName bol rahi hai...")
+                        it.copy(state = SuzyState.SPEAKING, statusText = "$activeName is speaking...")
                     }
                 }
                 audioEngine.playPcmChunk(pcm) { amp ->
@@ -931,7 +930,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                     audioEngine.flushPlayback()
                 }
                 _uiState.update {
-                    it.copy(state = SuzyState.LISTENING, statusText = "$activeName sun rahi hai...", amplitude = 0.1f)
+                    it.copy(state = SuzyState.LISTENING, statusText = "$activeName is listening...", amplitude = 0.1f)
                 }
             },
             onTurnComplete = {
@@ -947,7 +946,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 _uiState.update {
                     it.copy(
                         state = SuzyState.LISTENING,
-                        statusText = "$activeName sun rahi hai...",
+                        statusText = "$activeName is listening...",
                         lastCaption = if (caption.isNotBlank()) caption else it.lastCaption,
                         liveCaption = "",
                         amplitude = 0.05f
@@ -1006,7 +1005,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         val activeKey = baseSettings.apiKey.ifBlank { baseSettings.backupApiKey }
         if (activeKey.isBlank()) {
             _uiState.update {
-                it.copy(state = SuzyState.ERROR, statusText = "Pehle Settings Studio mein Gemini API Key daalo")
+                it.copy(state = SuzyState.ERROR, statusText = "Please configure your Gemini Live API key in Settings first")
             }
             return
         }
@@ -1023,7 +1022,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         _uiState.update {
             it.copy(
                 state = SuzyState.CONNECTING,
-                statusText = "${baseSettings.activePersonaName} connect ho rahi hai...",
+                statusText = "Connecting to ${baseSettings.activePersonaName}...",
                 liveCaption = "",
                 lastCaption = "",
                 isMuted = false,
@@ -1220,7 +1219,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         val next = !_uiState.value.isMuted
         audioEngine.isMuted = next
         val activeName = settings.value.activePersonaName
-        val newStatus = if (next) "Mic muted hai" else "$activeName sun rahi hai..."
+        val newStatus = if (next) "Microphone muted" else "$activeName is listening..."
         _uiState.update { it.copy(isMuted = next, statusText = newStatus) }
         CallServiceBridge.updateNotification(appContext, activeName, newStatus, next)
     }
