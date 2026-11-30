@@ -64,7 +64,11 @@ import androidx.compose.ui.unit.sp
 import com.suzy.ai.BuildConfig
 import com.suzy.ai.data.SuzyCatalog
 import com.suzy.ai.data.SuzySettings
+import androidx.compose.runtime.rememberCoroutineScope
 import com.suzy.ai.network.OpenAiCompatChatClient
+import com.suzy.ai.security.SecureKeyStore
+import com.suzy.ai.tools.ToolRegistry
+import kotlinx.coroutines.launch
 import com.suzy.ai.ui.components.GlassBackground
 import com.suzy.ai.ui.components.GlassCard
 import com.suzy.ai.ui.theme.NeonCyan
@@ -92,7 +96,11 @@ fun SettingsScreen(
     initialStudioSection: Int = 0
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var activeSection by remember { mutableIntStateOf(initialStudioSection) }
+    var chatTestStatus by remember { mutableStateOf("") }
+    var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isTestingChat by remember { mutableStateOf(false) }
 
     BackHandler {
         if (activeSection != 0) activeSection = 0 else onBack()
@@ -218,16 +226,19 @@ fun SettingsScreen(
     }
 
     val studios = listOf(
-        StudioCategory(1, "1. Chat Providers & Gemini Live Studio", "Primary + Backup API Keys, Gemini 3.8 / 2.5 / 2.0 Live", Icons.Rounded.AutoAwesome, NeonCyan),
-        StudioCategory(2, "2. Voice & Audio Pipeline Tuning", "12 Female + 4 Male Hero Voices, Ear Sensor, Boost", Icons.Rounded.RecordVoiceOver, NeonPink),
-        StudioCategory(3, "3. Persona & Behavior Studio", "Suzy, Vikram South Hero, Zara, Tara & Custom Note", Icons.Rounded.Face, NeonPurple),
-        StudioCategory(4, "4. ORB, Theme & HUD Customizer", "6 ORB Shaders, 6 UI Skins, Zen Mode & Corners", Icons.Rounded.Palette, Color(0xFFF59E0B)),
-        StudioCategory(5, "5. Wake-Word & Sensors Lab", "Custom Wake Phrase, Shake-to-Call & Flip-to-Mute", Icons.Rounded.Hearing, Color(0xFF34D399)),
-        StudioCategory(6, "6. Call & Notification Alerts Studio", "Gemini Call Voice, OTP Shield & Lock-Screen Guard", Icons.Rounded.NotificationsActive, NeonCyan),
-        StudioCategory(7, "7. Owner Mode & System Permissions", "Owner Passphrase/PIN, Media/Call Shields, WRITE_SETTINGS", Icons.Rounded.Security, Color(0xFFEF4444)),
-        StudioCategory(8, "8. Smart Triggers, Diagnostics & About", "Charger/Battery Rules, Thermal Alert, Version Info", Icons.Rounded.BugReport, NeonPurple),
-        StudioCategory(9, "9. All-In-One Permission Manager", "Complete 15-Permission Auditor, DND, Write Settings & Fix-All", Icons.Rounded.Security, Color(0xFF34D399)),
-        StudioCategory(10, "10. Accessibility & Hardware Test Deck", "Mobile Data, Hotspot, Wi-Fi, Lock Screen & Screenshot", Icons.Rounded.AutoAwesome, NeonCyan)
+        StudioCategory(1, "1. Chat AI Providers Studio", "Groq, OpenRouter & Custom OpenAI-Compatible (Test & Fetch Models)", Icons.Rounded.AutoAwesome, NeonPink),
+        StudioCategory(11, "2. Gemini Live Voice Studio", "Dedicated Gemini-Only Live Voice Keys & Strict Model Selector", Icons.Rounded.GraphicEq, NeonCyan),
+        StudioCategory(12, "3. GitHub Updates & Mandatory Gate", "Configurable Owner/Repo & Mandatory Stable Release Gate", Icons.Rounded.Backup, Color(0xFF34D399)),
+        StudioCategory(13, "4. Tool Registry & Keystore Vault", "Registered Android Tools, Risk Levels & AES-256 Keystore Status", Icons.Rounded.Security, Color(0xFFF59E0B)),
+        StudioCategory(2, "5. Voice & Audio Pipeline Tuning", "12 Female + 4 Male Hero Voices, Ear Sensor, Boost", Icons.Rounded.RecordVoiceOver, NeonPink),
+        StudioCategory(3, "6. Persona & Behavior Studio", "Suzy, Vikram South Hero, Zara, Tara & Custom Note", Icons.Rounded.Face, NeonPurple),
+        StudioCategory(4, "7. ORB, Theme & HUD Customizer", "6 ORB Shaders, 6 UI Skins, Zen Mode & Corners", Icons.Rounded.Palette, Color(0xFFF59E0B)),
+        StudioCategory(5, "8. Wake-Word & Sensors Lab", "Custom Wake Phrase, Shake-to-Call & Flip-to-Mute", Icons.Rounded.Hearing, Color(0xFF34D399)),
+        StudioCategory(6, "9. Call & Notification Alerts Studio", "Gemini Call Voice, OTP Shield & Lock-Screen Guard", Icons.Rounded.NotificationsActive, NeonCyan),
+        StudioCategory(7, "10. Owner Mode & System Permissions", "Owner Passphrase/PIN, Media/Call Shields, WRITE_SETTINGS", Icons.Rounded.Security, Color(0xFFEF4444)),
+        StudioCategory(8, "11. Smart Triggers, Diagnostics & About", "Charger/Battery Rules, Thermal Alert, Version Info", Icons.Rounded.BugReport, NeonPurple),
+        StudioCategory(9, "12. All-In-One Permission Manager", "Complete 15-Permission Auditor, DND, Write Settings & Fix-All", Icons.Rounded.Security, Color(0xFF34D399)),
+        StudioCategory(10, "13. Accessibility & Hardware Test Deck", "Mobile Data, Hotspot, Wi-Fi, Lock Screen & Screenshot", Icons.Rounded.AutoAwesome, NeonCyan)
     )
 
     val modelPresets = listOf(
@@ -252,7 +263,7 @@ fun SettingsScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (activeSection == 0) "SETTINGS STUDIO (10 MODULES)" else studios.first { it.id == activeSection }.title,
+                        text = if (activeSection == 0) "SETTINGS STUDIO (13 DEDICATED MODULES)" else studios.first { it.id == activeSection }.title,
                         color = TextPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
@@ -295,46 +306,19 @@ fun SettingsScreen(
             } else {
                 when (activeSection) {
                     1 -> {
-                        GlassCard(accentBorder = NeonCyan, modifier = Modifier.fillMaxWidth()) {
+                        GlassCard(accentBorder = NeonPink, modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedTextField(
-                                    value = apiKey,
-                                    onValueChange = { apiKey = it },
-                                    label = { Text("Primary Gemini API Key") },
-                                    singleLine = true,
-                                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                    trailingIcon = {
-                                        IconButton(onClick = { showKey = !showKey }) {
-                                            Icon(if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null)
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
-                                    value = backupApiKey,
-                                    onValueChange = { backupApiKey = it },
-                                    label = { Text("Backup API Key (Auto-Failover)") },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Text("Live Voice Model", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                    modelPresets.forEach { (label, id) ->
-                                        FilterChip(selected = modelId.equals(id, true), onClick = { modelId = id }, label = { Text(label, fontSize = 11.sp) })
-                                    }
-                                }
-                                OutlinedTextField(value = modelId, onValueChange = { modelId = it }, label = { Text("Live Voice Model ID (Strict — No Silent Substitution)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-
-                                Spacer(modifier = Modifier.height(6.dp))
                                 Text("CHAT AI PROVIDERS (GEMINI EXCLUDED FROM CHAT)", color = NeonPink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Select your active Chat provider. Keys are encrypted with Android Keystore AES-256-GCM.", color = TextSecondary, fontSize = 11.sp)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                                     OpenAiCompatChatClient.providers.forEach { p ->
                                         FilterChip(
                                             selected = chatProvider.equals(p.id, true),
                                             onClick = {
                                                 chatProvider = p.id
-                                                if (chatModelId.isBlank()) chatModelId = p.defaultModel
+                                                chatModelId = p.defaultModel
+                                                fetchedModels = emptyList()
+                                                chatTestStatus = ""
                                             },
                                             label = { Text(p.label, fontSize = 11.sp) }
                                         )
@@ -347,40 +331,196 @@ fun SettingsScreen(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                OutlinedTextField(
-                                    value = groqApiKey,
-                                    onValueChange = { groqApiKey = it },
-                                    label = { Text("Groq API Key (Keystore Encrypted)") },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
-                                    value = openRouterApiKey,
-                                    onValueChange = { openRouterApiKey = it },
-                                    label = { Text("OpenRouter API Key (Keystore Encrypted)") },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
-                                    value = customChatBaseUrl,
-                                    onValueChange = { customChatBaseUrl = it },
-                                    label = { Text("Custom OpenAI-Compatible Base URL") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
-                                    value = customChatApiKey,
-                                    onValueChange = { customChatApiKey = it },
-                                    label = { Text("Custom Chat API Key (Keystore Encrypted)") },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                when (chatProvider.lowercase()) {
+                                    "openrouter" -> {
+                                        OutlinedTextField(
+                                            value = openRouterApiKey,
+                                            onValueChange = { openRouterApiKey = it },
+                                            label = { Text("OpenRouter API Key (Keystore Encrypted)") },
+                                            singleLine = true,
+                                            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                            trailingIcon = {
+                                                IconButton(onClick = { showKey = !showKey }) {
+                                                    Icon(if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null)
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    "custom" -> {
+                                        OutlinedTextField(
+                                            value = customChatBaseUrl,
+                                            onValueChange = { customChatBaseUrl = it },
+                                            label = { Text("Custom OpenAI-Compatible Base URL") },
+                                            placeholder = { Text("https://api.openai.com/v1") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        OutlinedTextField(
+                                            value = customChatApiKey,
+                                            onValueChange = { customChatApiKey = it },
+                                            label = { Text("Custom Chat API Key (Keystore Encrypted)") },
+                                            singleLine = true,
+                                            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                            trailingIcon = {
+                                                IconButton(onClick = { showKey = !showKey }) {
+                                                    Icon(if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null)
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    else -> {
+                                        OutlinedTextField(
+                                            value = groqApiKey,
+                                            onValueChange = { groqApiKey = it },
+                                            label = { Text("Groq API Key (Keystore Encrypted)") },
+                                            singleLine = true,
+                                            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                            trailingIcon = {
+                                                IconButton(onClick = { showKey = !showKey }) {
+                                                    Icon(if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null)
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
 
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text("GITHUB RELEASE UPDATE CONFIG", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(
+                                        onClick = {
+                                            isTestingChat = true
+                                            chatTestStatus = "Testing connection..."
+                                            val previewSettings = current.copy(
+                                                chatProvider = chatProvider,
+                                                chatModelId = chatModelId,
+                                                groqApiKey = groqApiKey,
+                                                openRouterApiKey = openRouterApiKey,
+                                                customChatBaseUrl = customChatBaseUrl,
+                                                customChatApiKey = customChatApiKey
+                                            )
+                                            scope.launch {
+                                                val res = OpenAiCompatChatClient.testConnection(previewSettings)
+                                                isTestingChat = false
+                                                chatTestStatus = res.fold(
+                                                    onSuccess = { "OK: $it" },
+                                                    onFailure = { "Error: ${it.message}" }
+                                                )
+                                            }
+                                        },
+                                        enabled = !isTestingChat,
+                                        colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("TEST CONNECTION", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            isTestingChat = true
+                                            chatTestStatus = "Fetching available models..."
+                                            val previewSettings = current.copy(
+                                                chatProvider = chatProvider,
+                                                chatModelId = chatModelId,
+                                                groqApiKey = groqApiKey,
+                                                openRouterApiKey = openRouterApiKey,
+                                                customChatBaseUrl = customChatBaseUrl,
+                                                customChatApiKey = customChatApiKey
+                                            )
+                                            scope.launch {
+                                                val res = OpenAiCompatChatClient.fetchAvailableModels(previewSettings)
+                                                isTestingChat = false
+                                                res.fold(
+                                                    onSuccess = { list ->
+                                                        fetchedModels = list
+                                                        chatTestStatus = "Loaded ${list.size} models. Tap any chip below to select."
+                                                    },
+                                                    onFailure = {
+                                                        chatTestStatus = "Fetch failed: ${it.message}"
+                                                    }
+                                                )
+                                            }
+                                        },
+                                        enabled = !isTestingChat,
+                                        colors = ButtonDefaults.buttonColors(containerColor = NeonPurple),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("FETCH MODELS", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+
+                                if (chatTestStatus.isNotBlank()) {
+                                    Text(
+                                        text = chatTestStatus,
+                                        color = if (chatTestStatus.startsWith("OK") || chatTestStatus.startsWith("Loaded")) Color(0xFF34D399) else Color(0xFFEF4444),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+
+                                if (fetchedModels.isNotEmpty()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                        fetchedModels.forEach { m ->
+                                            FilterChip(
+                                                selected = chatModelId == m,
+                                                onClick = { chatModelId = m },
+                                                label = { Text(m, fontSize = 10.sp) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    11 -> {
+                        GlassCard(accentBorder = NeonCyan, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("GEMINI LIVE VOICE SUBSYSTEM (VOICE ONLY)", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Strictly separate from Chat. No silent model substitution — if a model is rejected, Suzy reports the exact error.", color = TextSecondary, fontSize = 11.sp)
+                                OutlinedTextField(
+                                    value = apiKey,
+                                    onValueChange = { apiKey = it },
+                                    label = { Text("Primary Gemini Live API Key (Keystore Encrypted)") },
+                                    singleLine = true,
+                                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                    trailingIcon = {
+                                        IconButton(onClick = { showKey = !showKey }) {
+                                            Icon(if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = backupApiKey,
+                                    onValueChange = { backupApiKey = it },
+                                    label = { Text("Backup Gemini Live API Key") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text("Select Live Voice Model", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    modelPresets.forEach { (label, id) ->
+                                        FilterChip(selected = modelId.equals(id, true), onClick = { modelId = id }, label = { Text(label, fontSize = 11.sp) })
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = modelId,
+                                    onValueChange = { modelId = it },
+                                    label = { Text("Active Live Model ID (BidiGenerateContent)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+
+                    12 -> {
+                        GlassCard(accentBorder = Color(0xFF34D399), modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("GITHUB RELEASE UPDATE CONFIGURATION", color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Configure your GitHub repository for in-app release checks and mandatory update gating.", color = TextSecondary, fontSize = 11.sp)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedTextField(
                                         value = githubRepoOwner,
@@ -400,9 +540,44 @@ fun SettingsScreen(
                                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text("Mandatory Stable Update Gate", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                        Text("Require update before normal navigation when a new stable release is available", color = TextSecondary, fontSize = 10.sp)
+                                        Text("Block normal navigation when a new stable release is available (safe offline bypass enabled)", color = TextSecondary, fontSize = 10.sp)
                                     }
                                     Switch(checked = mandatoryUpdateGate, onCheckedChange = { mandatoryUpdateGate = it })
+                                }
+                            }
+                        }
+                    }
+
+                    13 -> {
+                        GlassCard(accentBorder = Color(0xFFF59E0B), modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("ANDROID KEYSTORE VAULT STATUS", color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Cipher: AES/GCM/NoPadding (256-bit Hardware-Backed Keystore)", color = TextPrimary, fontSize = 11.sp)
+                                Text("Gemini Live Key: ${if (apiKey.isBlank()) "Not configured" else SecureKeyStore.redactSecret(apiKey)}", color = TextSecondary, fontSize = 11.sp)
+                                Text("Groq Key: ${if (groqApiKey.isBlank()) "Not configured" else SecureKeyStore.redactSecret(groqApiKey)}", color = TextSecondary, fontSize = 11.sp)
+                                Text("OpenRouter Key: ${if (openRouterApiKey.isBlank()) "Not configured" else SecureKeyStore.redactSecret(openRouterApiKey)}", color = TextSecondary, fontSize = 11.sp)
+
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("REGISTERED TOOL REGISTRY (${ToolRegistry.allTools.size} TOOLS)", color = Color(0xFFF59E0B), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                ToolRegistry.allTools.forEach { t ->
+                                    GlassCard(
+                                        shape = RoundedCornerShape(12.dp),
+                                        accentBorder = when (t.riskLevel) {
+                                            "HIGH" -> Color(0xFFEF4444)
+                                            "MEDIUM" -> Color(0xFFF59E0B)
+                                            else -> Color(0xFF34D399)
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                                Text(t.name, color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                Text(t.riskLevel, color = if (t.riskLevel == "HIGH") Color(0xFFEF4444) else Color(0xFF34D399), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            Text(t.description, color = TextPrimary, fontSize = 11.sp)
+                                            Text("Verify: ${t.verificationMethod}", color = TextSecondary, fontSize = 10.sp)
+                                        }
+                                    }
                                 }
                             }
                         }
