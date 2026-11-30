@@ -1,19 +1,36 @@
 package com.suzy.ai.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -23,11 +40,46 @@ import com.suzy.ai.ui.theme.NeonPink
 import com.suzy.ai.ui.theme.NeonPurple
 import com.suzy.ai.ui.theme.TextPrimary
 import com.suzy.ai.ui.theme.TextSecondary
+import java.security.SecureRandom
 import java.util.Locale
 import kotlin.math.pow
 
+private fun generateSecurePassword(length: Int, includeNumbers: Boolean, includeSymbols: Boolean): String {
+    val letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    val digits = "0123456789"
+    val symbols = "@#%&*!_-+="
+    val pool = buildString {
+        append(letters)
+        if (includeNumbers) append(digits)
+        if (includeSymbols) append(symbols)
+    }
+    val rng = SecureRandom()
+    return buildString {
+        for (i in 0 until length.coerceIn(6, 32)) {
+            append(pool[rng.nextInt(pool.length)])
+        }
+    }
+}
+
+private fun generateSecurePin(digitsCount: Int): String {
+    val rng = SecureRandom()
+    return buildString {
+        for (i in 0 until digitsCount.coerceIn(4, 10)) {
+            append(rng.nextInt(10))
+        }
+    }
+}
+
 @Composable
 fun SmartUtilitiesScreen() {
+    val context = LocalContext.current
+
+    // 0. Password & PIN Generator state [NEW]
+    var pwLength by remember { mutableIntStateOf(14) }
+    var useNumbers by remember { mutableStateOf(true) }
+    var useSymbols by remember { mutableStateOf(true) }
+    var generatedSecret by remember { mutableStateOf(generateSecurePassword(14, true, true)) }
+
     // 1. EMI Calculator state
     var principalStr by remember { mutableStateOf("100000") }
     var rateStr by remember { mutableStateOf("10.5") }
@@ -62,6 +114,70 @@ fun SmartUtilitiesScreen() {
     val uVal = unitValStr.toDoubleOrNull() ?: 0.0
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Password & PIN Generator [NEW]
+        GlassCard(accentBorder = Color(0xFF34D399), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("PASSWORD & PIN GENERATOR  [NEW]", color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(generatedSecret, color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                Text("Password Length: $pwLength chars", color = TextSecondary, fontSize = 11.sp)
+                Slider(
+                    value = pwLength.toFloat(),
+                    onValueChange = {
+                        pwLength = it.toInt()
+                        generatedSecret = generateSecurePassword(pwLength, useNumbers, useSymbols)
+                    },
+                    valueRange = 8f..24f
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = useNumbers,
+                        onClick = {
+                            useNumbers = !useNumbers
+                            generatedSecret = generateSecurePassword(pwLength, useNumbers, useSymbols)
+                        },
+                        label = { Text("Numbers", fontSize = 10.sp) }
+                    )
+                    FilterChip(
+                        selected = useSymbols,
+                        onClick = {
+                            useSymbols = !useSymbols
+                            generatedSecret = generateSecurePassword(pwLength, useNumbers, useSymbols)
+                        },
+                        label = { Text("Symbols", fontSize = 10.sp) }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { generatedSecret = generateSecurePin(6) },
+                        label = { Text("6-Digit PIN", fontSize = 10.sp) }
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { generatedSecret = generateSecurePassword(pwLength, useNumbers, useSymbols) },
+                        colors = ButtonDefaults.buttonColors(containerColor = NeonPurple),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("NEW PASS", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("SuzySecret", generatedSecret))
+                            Toast.makeText(context, "Copied to clipboard!", Toast.LENGTH_SHORT).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34D399)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = Color.Black, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("COPY", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         GlassCard(accentBorder = NeonCyan, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("LOAN & EMI CALCULATOR (₹)", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
