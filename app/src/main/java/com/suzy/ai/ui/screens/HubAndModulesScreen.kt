@@ -212,6 +212,8 @@ fun HubAndModulesScreen(
         DedicatedHubModule("mod_tactical", "Jarvis Tactical Radar", "Compass, Wi-Fi, Decibel, Steps, Battery & Storage", "53-57, 70, 102", Icons.Rounded.Explore, Color(0xFF38BDF8)),
         DedicatedHubModule("mod_automation", "Macros, Webhooks & GitHub", "Command Simulator, Termux Webhooks & Build Radar", "19, 23, 36, 61", Icons.Rounded.Terminal, NeonPink),
         DedicatedHubModule("mod_sanctuary", "Sanctuary & Audio Lab", "Night Sleep Mixer, Loudness Boost & Driving HUD", "5, 17, 60", Icons.Rounded.NightlightRound, Color(0xFF818CF8)),
+        DedicatedHubModule("mod_habits", "Habit Tracker & Streaks", "Daily Habit Score, Add Habits & Streak Check-In", "NEW", Icons.Rounded.CheckCircle, Color(0xFF34D399)),
+        DedicatedHubModule("mod_qr_share", "UPI & Wi-Fi Quick Share", "Generate & Share UPI Payment Links & Wi-Fi Cards", "NEW", Icons.Rounded.QrCodeScanner, NeonPink),
         DedicatedHubModule("mod_briefing", "Daily Briefing Deck", "Battery, Tasks, Expense, Habits & 1-Tap Voice Brief", "NEW", Icons.Rounded.Campaign, NeonCyan),
         DedicatedHubModule("mod_utilities", "Smart Calculators", "EMI Calculator, Bill Splitter & Unit Converter", "NEW", Icons.Rounded.Calculate, Color(0xFF34D399)),
         DedicatedHubModule("mod_focus", "Focus & Pomodoro Timer", "Live Countdown Clock, Quick Presets & Deep Focus", "NEW", Icons.Rounded.Timer, NeonPink),
@@ -339,6 +341,18 @@ fun HubAndModulesScreen(
             }
 
             when (activeModuleId) {
+                "mod_habits" -> {
+                    HabitTrackerScreen(
+                        habits = habits,
+                        onToggleHabit = onToggleHabit,
+                        onAddHabit = onAddHabit
+                    )
+                }
+
+                "mod_qr_share" -> {
+                    QuickShareScreen()
+                }
+
                 "mod_briefing" -> {
                     DailyBriefingScreen(
                         settings = settings,
