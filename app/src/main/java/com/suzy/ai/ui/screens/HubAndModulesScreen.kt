@@ -175,6 +175,7 @@ fun HubAndModulesScreen(
     onAddMemory: (String, String) -> Unit = { _, _ -> },
     onAddNote: (String, String, String) -> Unit,
     onToggleNote: (String) -> Unit,
+    onDeleteNote: (String) -> Unit = {},
     onAddRule: (String, String, String, String) -> Unit,
     onSaveParking: (String) -> Unit,
     onSaveMedical: (String) -> Unit,
@@ -210,10 +211,11 @@ fun HubAndModulesScreen(
         DedicatedHubModule("mod_tactical", "Jarvis Tactical Radar", "Compass, Wi-Fi, Decibel, Steps, Battery & Storage", "53-57, 70, 102", Icons.Rounded.Explore, Color(0xFF38BDF8)),
         DedicatedHubModule("mod_automation", "Macros, Webhooks & GitHub", "Command Simulator, Termux Webhooks & Build Radar", "19, 23, 36, 61", Icons.Rounded.Terminal, NeonPink),
         DedicatedHubModule("mod_sanctuary", "Sanctuary & Audio Lab", "Night Sleep Mixer, Loudness Boost & Driving HUD", "5, 17, 60", Icons.Rounded.NightlightRound, Color(0xFF818CF8)),
+        DedicatedHubModule("mod_notes", "Quick Notes & Journal", "Memos, Shopping List, Medicine & Daily Journal", "NEW", Icons.Rounded.MarkChatRead, NeonPurple),
         DedicatedHubModule("mod_contacts", "Favourite Contacts", "VIP Call, SMS & WhatsApp Shortcuts with Confirm Dialog", "NEW", Icons.Rounded.PhoneInTalk, Color(0xFF10B981)),
         DedicatedHubModule("mod_search", "Universal Local Search", "Search Chats, Memories, Tasks, Notes, Finance & Tools", "NEW", Icons.Rounded.Search, NeonCyan),
         DedicatedHubModule("mod_backup", "Backup & Diagnostics", "Secret-Free JSON Export, Storage & System Health", "NEW", Icons.Rounded.Shield, Color(0xFF34D399)),
-        DedicatedHubModule("mod_settings", "13 Settings Studios", "Chat Providers, Gemini Live, Updates, Tools & Permissions", "STUDIO", Icons.Rounded.Settings, NeonPurple)
+        DedicatedHubModule("mod_settings", "15 Settings Studios", "Chat Providers, Gemini Live, Language, Usage & Permissions", "STUDIO", Icons.Rounded.Settings, NeonPurple)
     )
 
     val filteredModules = remember(searchQuery) {
@@ -232,7 +234,7 @@ fun HubAndModulesScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("OMNI-OS MASTER HUB", color = NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                    Text("150 Dedicated Features • Har section apni dedicated screen mein", color = TextSecondary, fontSize = 11.sp)
+                    Text("Dedicated Modules • Every feature in its own clean screen", color = TextSecondary, fontSize = 11.sp)
                 }
                 GlassCard(shape = RoundedCornerShape(50), accentBorder = NeonPink, modifier = Modifier.clickable { onRunCommand("boss briefing do") }) {
                     Text("BOSS BRIEF", color = TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
@@ -330,6 +332,15 @@ fun HubAndModulesScreen(
             }
 
             when (activeModuleId) {
+                "mod_notes" -> {
+                    QuickNotesScreen(
+                        notes = notes,
+                        onAddNote = onAddNote,
+                        onToggleNote = onToggleNote,
+                        onDeleteNote = onDeleteNote
+                    )
+                }
+
                 "mod_contacts" -> {
                     FavouriteContactsScreen(
                         contacts = favouriteContacts,

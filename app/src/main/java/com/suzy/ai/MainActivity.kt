@@ -223,6 +223,7 @@ class MainActivity : ComponentActivity() {
                         onAddHabit = { vm.addHabit(it) },
                         onAddNote = { k, t, b -> vm.addNoteItem(k, t, b) },
                         onToggleNote = { vm.toggleNoteChecked(it) },
+                        onDeleteNote = { vm.deleteNoteItem(it) },
                         onAddRule = { k, tr, s, tg -> vm.addAutomationRule(k, tr, s, tg) },
                         onSaveParking = { vm.saveParkingSpot(it) },
                         onSaveMedical = { vm.saveMedicalId(it) },

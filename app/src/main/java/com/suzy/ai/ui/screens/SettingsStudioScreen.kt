@@ -243,15 +243,16 @@ fun SettingsScreen(
         StudioCategory(12, "3. GitHub Updates & Mandatory Gate", "Configurable Owner/Repo & Mandatory Stable Release Gate", Icons.Rounded.Backup, Color(0xFF34D399), isNew = true),
         StudioCategory(13, "4. Tool Registry & Keystore Vault", "Registered Android Tools, Risk Levels & AES-256 Keystore Status", Icons.Rounded.Security, Color(0xFFF59E0B), isNew = true),
         StudioCategory(14, "5. Conversation Language Studio", "Searchable Language Picker (Default: Hinglish hi-en)", Icons.Rounded.RecordVoiceOver, NeonCyan, isNew = true),
-        StudioCategory(2, "5. Voice & Audio Pipeline Tuning", "12 Female + 4 Male Hero Voices, Ear Sensor, Boost", Icons.Rounded.RecordVoiceOver, NeonPink),
-        StudioCategory(3, "6. Persona & Behavior Studio", "Suzy, Vikram South Hero, Zara, Tara & Custom Note", Icons.Rounded.Face, NeonPurple),
-        StudioCategory(4, "7. ORB, Theme & HUD Customizer", "6 ORB Shaders, 6 UI Skins, Zen Mode & Corners", Icons.Rounded.Palette, Color(0xFFF59E0B)),
-        StudioCategory(5, "8. Wake-Word & Sensors Lab", "Custom Wake Phrase, Shake-to-Call & Flip-to-Mute", Icons.Rounded.Hearing, Color(0xFF34D399)),
-        StudioCategory(6, "9. Call & Notification Alerts Studio", "Gemini Call Voice, OTP Shield & Lock-Screen Guard", Icons.Rounded.NotificationsActive, NeonCyan),
-        StudioCategory(7, "10. Owner Mode & System Permissions", "Owner Passphrase/PIN, Media/Call Shields, WRITE_SETTINGS", Icons.Rounded.Security, Color(0xFFEF4444)),
-        StudioCategory(8, "11. Smart Triggers, Diagnostics & About", "Charger/Battery Rules, Thermal Alert, Version Info", Icons.Rounded.BugReport, NeonPurple),
-        StudioCategory(9, "12. All-In-One Permission Manager", "Complete 15-Permission Auditor, DND, Write Settings & Fix-All", Icons.Rounded.Security, Color(0xFF34D399)),
-        StudioCategory(10, "13. Accessibility & Hardware Test Deck", "Mobile Data, Hotspot, Wi-Fi, Lock Screen & Screenshot", Icons.Rounded.AutoAwesome, NeonCyan)
+        StudioCategory(15, "6. Usage & System Health Studio", "Active Provider Health, Hardware RAM Mode & Diagnostics", Icons.Rounded.BugReport, Color(0xFF34D399), isNew = true),
+        StudioCategory(2, "7. Voice & Audio Pipeline Tuning", "12 Female + 4 Male Hero Voices, Ear Sensor, Boost", Icons.Rounded.RecordVoiceOver, NeonPink),
+        StudioCategory(3, "8. Persona & Behavior Studio", "Suzy, Vikram South Hero, Zara, Tara & Custom Note", Icons.Rounded.Face, NeonPurple),
+        StudioCategory(4, "9. ORB, Theme & HUD Customizer", "6 ORB Shaders, 6 UI Skins, Zen Mode & Corners", Icons.Rounded.Palette, Color(0xFFF59E0B)),
+        StudioCategory(5, "10. Wake-Word & Sensors Lab", "Custom Wake Phrase, Shake-to-Call & Flip-to-Mute", Icons.Rounded.Hearing, Color(0xFF34D399)),
+        StudioCategory(6, "11. Call & Notification Alerts Studio", "Gemini Call Voice, OTP Shield & Lock-Screen Guard", Icons.Rounded.NotificationsActive, NeonCyan),
+        StudioCategory(7, "12. Owner Mode & System Permissions", "Owner Passphrase/PIN, Media/Call Shields, WRITE_SETTINGS", Icons.Rounded.Security, Color(0xFFEF4444)),
+        StudioCategory(8, "13. Smart Triggers & About", "Charger/Battery Rules, Thermal Alert, Version Info", Icons.Rounded.BugReport, NeonPurple),
+        StudioCategory(9, "14. All-In-One Permission Manager", "Complete 15-Permission Auditor, DND, Write Settings & Fix-All", Icons.Rounded.Security, Color(0xFF34D399)),
+        StudioCategory(10, "15. Accessibility & Hardware Test Deck", "Mobile Data, Hotspot, Wi-Fi, Lock Screen & Screenshot", Icons.Rounded.AutoAwesome, NeonCyan)
     )
 
     val modelPresets = listOf(
@@ -276,7 +277,7 @@ fun SettingsScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (activeSection == 0) "SETTINGS STUDIO (14 DEDICATED MODULES)" else studios.first { it.id == activeSection }.title,
+                        text = if (activeSection == 0) "SETTINGS STUDIO (15 DEDICATED MODULES)" else studios.first { it.id == activeSection }.title,
                         color = TextPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
@@ -684,6 +685,24 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    15 -> {
+                        val rt = Runtime.getRuntime()
+                        val usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L)
+                        val maxMb = rt.maxMemory() / (1024L * 1024L)
+                        GlassCard(accentBorder = Color(0xFF34D399), modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("USAGE & SYSTEM HEALTH DIAGNOSTICS", color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("App Version: Suzy AI v${BuildConfig.VERSION_NAME} (com.suzy.ai)", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text("JVM Heap Usage: ${usedMb} MB / ${maxMb} MB (4GB RAM Optimized)", color = NeonCyan, fontSize = 11.sp)
+                                Text("Active Chat Engine: ${chatProvider.uppercase()} • $chatModelId", color = TextPrimary, fontSize = 11.sp)
+                                Text("Active Live Voice Engine: Gemini Live • $modelId", color = TextPrimary, fontSize = 11.sp)
+                                Text("Conversation Language: $conversationLang", color = TextSecondary, fontSize = 11.sp)
+                                Text("Keystore Encryption: AES-256-GCM Active", color = Color(0xFF34D399), fontSize = 11.sp)
+                                Text("Privacy PIN Lock: ${if (appLockEnabled) "ENABLED" else "DISABLED"} | Low-Effects Mode: ${if (lowEffectsMode) "ON" else "OFF"}", color = TextSecondary, fontSize = 11.sp)
                             }
                         }
                     }

@@ -615,6 +615,10 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         viewModelScope.launch { omniRepo.toggleNoteChecked(id) }
     }
 
+    fun deleteNoteItem(id: String) {
+        viewModelScope.launch { omniRepo.deleteNoteItem(id) }
+    }
+
     fun addAutomationRule(kind: String, trigger: String, summary: String, target: String) {
         viewModelScope.launch { omniRepo.addAutomationRule(kind, trigger, summary, target) }
     }

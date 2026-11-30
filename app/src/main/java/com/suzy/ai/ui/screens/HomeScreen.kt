@@ -175,6 +175,7 @@ fun HomeScreen(
     onAddHabit: (String) -> Unit,
     onAddNote: (String, String, String) -> Unit,
     onToggleNote: (String) -> Unit,
+    onDeleteNote: (String) -> Unit = {},
     onAddRule: (String, String, String, String) -> Unit,
     onSaveParking: (String) -> Unit,
     onSaveMedical: (String) -> Unit,
@@ -413,6 +414,7 @@ fun HomeScreen(
                         onAddMemory = onAddMemory,
                         onAddNote = onAddNote,
                         onToggleNote = onToggleNote,
+                        onDeleteNote = onDeleteNote,
                         onAddRule = onAddRule,
                         onSaveParking = onSaveParking,
                         onSaveMedical = onSaveMedical,
@@ -1025,7 +1027,7 @@ private fun MemoryTab(
     Column(modifier = Modifier.fillMaxSize()) {
         Text("PERMANENT MEMORY VAULT", color = NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
         Text(
-            text = if (isGuestMode) "GUEST SANDBOX ACTIVE — Private memories hidden during guest testing" else "Voice, Chat aur har screen mein AI ko yeh sab hamesha yaad rahega",
+            text = if (isGuestMode) "GUEST SANDBOX ACTIVE — Private memories hidden during guest testing" else "Saved memories are automatically shared across Voice & Chat",
             color = if (isGuestMode) Color(0xFFF59E0B) else TextSecondary,
             fontSize = 11.sp
         )
@@ -1076,7 +1078,7 @@ private fun MemoryTab(
             }
         } else if (filtered.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Abhi Memory Vault khaali hai.\nUpar apni pasand ya baatein add karein!", color = TextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                Text("Your Memory Vault is empty.\nAdd preferences or personal facts above!", color = TextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
