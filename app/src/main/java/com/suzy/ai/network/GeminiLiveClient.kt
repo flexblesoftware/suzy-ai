@@ -348,6 +348,28 @@ class GeminiLiveClient(
                 })
             })
 
+            // 10. Live Web Search
+            put(JSONObject().apply {
+                put("name", "web_search")
+                put("description", "Search the live web for current news, facts, weather, prices, or general information.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("query", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Search query to look up on the live web")
+                        })
+                    })
+                    put("required", JSONArray().put("query"))
+                })
+            })
+
+            // 11. Foreground Current Location
+            put(JSONObject().apply {
+                put("name", "get_current_location")
+                put("description", "Get the user's current foreground GPS/network location and address if permitted.")
+            })
+
             // 8. Battery Status
             put(JSONObject().apply {
                 put("name", "get_battery_status")

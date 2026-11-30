@@ -14,7 +14,11 @@ import com.suzy.ai.audio.AudioBlockReason
 import com.suzy.ai.audio.AudioEngine
 import com.suzy.ai.audio.ExternalMicCoexistenceGuard
 import com.suzy.ai.brain.JarvisMacroEngine
+import com.suzy.ai.brain.AgentStepTrace
 import com.suzy.ai.brain.OmniCommandRouter
+import com.suzy.ai.brain.SuzyAgentEngine
+import com.suzy.ai.network.WebSearchClient
+import com.suzy.ai.util.LocationHelper
 import com.suzy.ai.data.AutomationRuleItem
 import com.suzy.ai.data.ChatMessageItem
 import com.suzy.ai.data.FavouriteContactItem
@@ -89,6 +93,7 @@ data class SuzyUiState(
     val toolFeedback: String = "",
     val isChatSending: Boolean = false,
     val streamingChatText: String = "",
+    val lastAgentTrace: List<AgentStepTrace> = emptyList(),
     val pendingNavigationRoute: String? = null,
     val isExternalMicYielded: Boolean = false,
     val externalMicReason: String = ""
@@ -508,14 +513,25 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             )
             _uiState.update { it.copy(isChatSending = true, streamingChatText = "") }
 
+            val agentPlan = SuzyAgentEngine.planAndExecuteTools(
+                context = appContext,
+                userMessage = cleanText,
+                settings = currentSet,
+                tools = suzyTools,
+                omniCommandSummary = executedSummary
+            )
+            _uiState.update { it.copy(lastAgentTrace = agentPlan.stepsExecuted) }
+
             val enriched = buildEnrichedSettings(currentSet)
+            val promptWithObservations = if (agentPlan.systemObservationContext.isNotBlank()) {
+                "$cleanText\n\n[AGENT TOOL OBSERVATIONS — Report only verified facts and cite URLs if present]:\n${agentPlan.systemObservationContext}"
+            } else cleanText
+
             val result = OpenAiCompatChatClient.sendMessageStreaming(
                 settings = currentSet,
                 systemInstruction = enriched.systemPrompt,
                 history = chatMessages.value,
-                userMessage = if (executedSummary.isNotBlank()) {
-                    "$cleanText\n[SYSTEM NOTE: App already executed: $executedSummary. Confirm naturally in your persona style.]"
-                } else cleanText,
+                userMessage = promptWithObservations,
                 onToken = { tok ->
                     _uiState.update { cur -> cur.copy(streamingChatText = cur.streamingChatText + tok) }
                 }
@@ -959,6 +975,37 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onToolCall = { callId: String, name: String, args: JSONObject ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
+                if (name.equals("web_search", ignoreCase = true)) {
+                    val q = args.optString("query").trim()
+                    _uiState.update { it.copy(toolFeedback = "Agent searching web: $q") }
+                    viewModelScope.launch {
+                        val s = settings.value
+                        val res = WebSearchClient.search(q, s.webSearchProvider, s.webSearchApiKey)
+                        val toolOut = res.fold(
+                            onSuccess = { r ->
+                                if (r.results.isEmpty()) "No web results found for $q"
+                                else r.results.take(3).joinToString(" | ") { "${it.title}: ${it.snippet}" }
+                            },
+                            onFailure = { "Web search error: ${it.message}" }
+                        )
+                        _uiState.update { it.copy(toolFeedback = "Web Search complete") }
+                        if (gen == sessionGeneration) liveClient?.sendToolResponse(callId, name, toolOut)
+                    }
+                    return@GeminiLiveClient
+                }
+                if (name.equals("get_current_location", ignoreCase = true)) {
+                    _uiState.update { it.copy(toolFeedback = "Agent checking location...") }
+                    viewModelScope.launch {
+                        val res = LocationHelper.fetchCurrentLocation(appContext)
+                        val toolOut = res.fold(
+                            onSuccess = { snap -> "${snap.addressLine} (accuracy ±${snap.accuracyMeters.toInt()}m)" },
+                            onFailure = { "Location unavailable: ${it.message}" }
+                        )
+                        _uiState.update { it.copy(toolFeedback = toolOut) }
+                        if (gen == sessionGeneration) liveClient?.sendToolResponse(callId, name, toolOut)
+                    }
+                    return@GeminiLiveClient
+                }
                 val result = if (name.equals("execute_omni_command", ignoreCase = true) || name.equals("execute_jarvis_macro_chain", ignoreCase = true)) {
                     val cmd = args.optString("command_chain").ifBlank { args.optString("command") }.ifBlank { args.optString("query") }
                     executeOmniCommand(cmd, speakResponse = false).ifBlank { "Command processed: $cmd" }

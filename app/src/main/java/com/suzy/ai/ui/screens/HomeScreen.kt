@@ -356,6 +356,7 @@ fun HomeScreen(
                         messages = chatMessages,
                         isSending = uiState.isChatSending,
                         streamingText = uiState.streamingChatText,
+                        agentTrace = uiState.lastAgentTrace,
                         onStopGeneration = onStopChatGeneration,
                         onRegenerateLast = onRegenerateLastChat,
                         onSendMessage = onSendChatMessage,

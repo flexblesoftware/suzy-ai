@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.suzy.ai.brain.AgentStepTrace
 import com.suzy.ai.data.ChatMessageItem
 import com.suzy.ai.data.SuzySettings
 import com.suzy.ai.ui.components.GlassCard
@@ -82,6 +83,7 @@ fun ChatScreen(
     messages: List<ChatMessageItem>,
     isSending: Boolean,
     streamingText: String = "",
+    agentTrace: List<AgentStepTrace> = emptyList(),
     onStopGeneration: () -> Unit = {},
     onRegenerateLast: () -> Unit = {},
     onSendMessage: (text: String, imageBase64: String?, attachmentLabel: String) -> Unit,
@@ -137,6 +139,9 @@ fun ChatScreen(
     }
 
     val quickPrompts = listOf(
+        "Search the web for latest Android news",
+        "Where am I right now?",
+        "Battery status batao",
         "Boss briefing do",
         "Vikram hero persona lagao",
         "ARC Reactor ORB lagao",
@@ -375,6 +380,27 @@ fun ChatScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        if (agentTrace.isNotEmpty()) {
+            GlassCard(
+                shape = RoundedCornerShape(12.dp),
+                accentBorder = Color(0xFF34D399),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("PRO AGENT EXECUTION TRACE", color = Color(0xFF34D399), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                    agentTrace.forEach { step ->
+                        Text(
+                            text = "• ${step.toolName} [${step.status} • ${step.riskLevel} • ${step.latencyMs}ms]: ${step.observation}",
+                            color = if (step.status == "ERROR") Color(0xFFEF4444) else TextPrimary,
+                            fontSize = 10.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
