@@ -206,8 +206,8 @@ fun HubAndModulesScreen(
         DedicatedHubModule("mod_tactical", "Jarvis Tactical Radar", "Compass, Wi-Fi, Decibel, Steps, Battery & Storage", "53-57, 70, 102", Icons.Rounded.Explore, Color(0xFF38BDF8)),
         DedicatedHubModule("mod_automation", "Macros, Webhooks & GitHub", "Command Simulator, Termux Webhooks & Build Radar", "19, 23, 36, 61", Icons.Rounded.Terminal, NeonPink),
         DedicatedHubModule("mod_sanctuary", "Sanctuary & Audio Lab", "Night Sleep Mixer, Loudness Boost & Driving HUD", "5, 17, 60", Icons.Rounded.NightlightRound, Color(0xFF818CF8)),
-        DedicatedHubModule("mod_search", "Universal Local Search", "Search Chats, Memories, Tasks, Notes, Finance & Tools", "SEARCH", Icons.Rounded.Search, NeonCyan),
-        DedicatedHubModule("mod_backup", "Backup & Diagnostics", "Secret-Free JSON Export, Storage & System Health", "BACKUP", Icons.Rounded.Shield, Color(0xFF34D399)),
+        DedicatedHubModule("mod_search", "Universal Local Search", "Search Chats, Memories, Tasks, Notes, Finance & Tools", "NEW", Icons.Rounded.Search, NeonCyan),
+        DedicatedHubModule("mod_backup", "Backup & Diagnostics", "Secret-Free JSON Export, Storage & System Health", "NEW", Icons.Rounded.Shield, Color(0xFF34D399)),
         DedicatedHubModule("mod_settings", "13 Settings Studios", "Chat Providers, Gemini Live, Updates, Tools & Permissions", "STUDIO", Icons.Rounded.Settings, NeonPurple)
     )
 
@@ -282,7 +282,20 @@ fun HubAndModulesScreen(
                                 ) {
                                     Icon(mod.icon, contentDescription = null, tint = mod.tint, modifier = Modifier.size(18.dp))
                                 }
-                                Text(mod.badge, color = mod.tint, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                if (mod.badge == "NEW") {
+                                    Text(
+                                        text = "NEW",
+                                        color = Color.Black,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0xFF34D399))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                } else {
+                                    Text(mod.badge, color = mod.tint, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(mod.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)

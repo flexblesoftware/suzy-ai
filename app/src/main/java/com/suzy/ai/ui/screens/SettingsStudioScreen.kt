@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -85,7 +87,8 @@ private data class StudioCategory(
     val title: String,
     val subtitle: String,
     val icon: ImageVector,
-    val tint: Color
+    val tint: Color,
+    val isNew: Boolean = false
 )
 
 @Composable
@@ -232,10 +235,10 @@ fun SettingsScreen(
     }
 
     val studios = listOf(
-        StudioCategory(1, "1. Chat AI Providers Studio", "Groq, OpenRouter & Custom OpenAI-Compatible (Test & Fetch Models)", Icons.Rounded.AutoAwesome, NeonPink),
-        StudioCategory(11, "2. Gemini Live Voice Studio", "Dedicated Gemini-Only Live Voice Keys & Strict Model Selector", Icons.Rounded.GraphicEq, NeonCyan),
-        StudioCategory(12, "3. GitHub Updates & Mandatory Gate", "Configurable Owner/Repo & Mandatory Stable Release Gate", Icons.Rounded.Backup, Color(0xFF34D399)),
-        StudioCategory(13, "4. Tool Registry & Keystore Vault", "Registered Android Tools, Risk Levels & AES-256 Keystore Status", Icons.Rounded.Security, Color(0xFFF59E0B)),
+        StudioCategory(1, "1. Chat AI Providers Studio", "Groq, OpenRouter & Custom OpenAI-Compatible (Test & Fetch Models)", Icons.Rounded.AutoAwesome, NeonPink, isNew = true),
+        StudioCategory(11, "2. Gemini Live Voice Studio", "Dedicated Gemini-Only Live Voice Keys & Strict Model Selector", Icons.Rounded.GraphicEq, NeonCyan, isNew = true),
+        StudioCategory(12, "3. GitHub Updates & Mandatory Gate", "Configurable Owner/Repo & Mandatory Stable Release Gate", Icons.Rounded.Backup, Color(0xFF34D399), isNew = true),
+        StudioCategory(13, "4. Tool Registry & Keystore Vault", "Registered Android Tools, Risk Levels & AES-256 Keystore Status", Icons.Rounded.Security, Color(0xFFF59E0B), isNew = true),
         StudioCategory(2, "5. Voice & Audio Pipeline Tuning", "12 Female + 4 Male Hero Voices, Ear Sensor, Boost", Icons.Rounded.RecordVoiceOver, NeonPink),
         StudioCategory(3, "6. Persona & Behavior Studio", "Suzy, Vikram South Hero, Zara, Tara & Custom Note", Icons.Rounded.Face, NeonPurple),
         StudioCategory(4, "7. ORB, Theme & HUD Customizer", "6 ORB Shaders, 6 UI Skins, Zen Mode & Corners", Icons.Rounded.Palette, Color(0xFFF59E0B)),
@@ -301,7 +304,21 @@ fun SettingsScreen(
                                 Icon(st.icon, contentDescription = null, tint = st.tint, modifier = Modifier.size(22.dp))
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
-                                    Text(st.title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(st.title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        if (st.isNew) {
+                                            Text(
+                                                text = "NEW",
+                                                color = Color.Black,
+                                                fontSize = 8.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color(0xFF34D399))
+                                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
                                     Text(st.subtitle, color = TextSecondary, fontSize = 11.sp)
                                 }
                             }
@@ -707,7 +724,7 @@ fun SettingsScreen(
                                 }
                                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text("Low-Effects / 4GB RAM Battery Mode", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("Low-Effects / 4GB RAM Battery Mode  [NEW]", color = Color(0xFF34D399), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                         Text("Reduces Orb glow & spin speed for modest hardware", color = TextSecondary, fontSize = 10.sp)
                                     }
                                     Switch(checked = lowEffectsMode, onCheckedChange = { lowEffectsMode = it })
@@ -790,7 +807,7 @@ fun SettingsScreen(
                                     Column(Modifier.weight(1f)) {
                                         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text("App Privacy PIN Lock on Launch", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("App Privacy PIN Lock on Launch  [NEW]", color = Color(0xFF34D399), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                         Text("Require Master PIN whenever Suzy AI opens", color = TextSecondary, fontSize = 11.sp)
                                     }
                                     Switch(checked = appLockEnabled, onCheckedChange = { appLockEnabled = it })

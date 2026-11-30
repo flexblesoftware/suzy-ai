@@ -161,7 +161,7 @@ fun ChatScreen(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Provider: ${settings.chatProvider.uppercase()} • Model: ${settings.chatModelId}",
+                    text = "[NEW] ${settings.chatProvider.uppercase()} Streaming • ${settings.chatModelId}",
                     color = TextSecondary,
                     fontSize = 10.sp
                 )
