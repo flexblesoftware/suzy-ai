@@ -212,6 +212,8 @@ fun HubAndModulesScreen(
         DedicatedHubModule("mod_tactical", "Jarvis Tactical Radar", "Compass, Wi-Fi, Decibel, Steps, Battery & Storage", "53-57, 70, 102", Icons.Rounded.Explore, Color(0xFF38BDF8)),
         DedicatedHubModule("mod_automation", "Macros, Webhooks & GitHub", "Command Simulator, Termux Webhooks & Build Radar", "19, 23, 36, 61", Icons.Rounded.Terminal, NeonPink),
         DedicatedHubModule("mod_sanctuary", "Sanctuary & Audio Lab", "Night Sleep Mixer, Loudness Boost & Driving HUD", "5, 17, 60", Icons.Rounded.NightlightRound, Color(0xFF818CF8)),
+        DedicatedHubModule("mod_device_info", "Device & Hardware Specs", "Live RAM, Storage, CPU ABI, Display & OS Info", "NEW", Icons.Rounded.Speed, Color(0xFF38BDF8)),
+        DedicatedHubModule("mod_stopwatch", "Precision Stopwatch", "Live Millisecond Stopwatch with Lap Recorder", "NEW", Icons.Rounded.Timer, Color(0xFFF59E0B)),
         DedicatedHubModule("mod_apps", "Smart App Launcher", "Search Installed Apps, Pin Favourites & 1-Tap Launch", "NEW", Icons.Rounded.Apps, NeonCyan),
         DedicatedHubModule("mod_habits", "Habit Tracker & Streaks", "Daily Habit Score, Add Habits & Streak Check-In", "NEW", Icons.Rounded.CheckCircle, Color(0xFF34D399)),
         DedicatedHubModule("mod_qr_share", "UPI & Wi-Fi Quick Share", "Generate & Share UPI Payment Links & Wi-Fi Cards", "NEW", Icons.Rounded.QrCodeScanner, NeonPink),
@@ -342,6 +344,17 @@ fun HubAndModulesScreen(
             }
 
             when (activeModuleId) {
+                "mod_device_info" -> {
+                    DeviceInfoScreen(
+                        batteryPercent = uiState.batteryPercent,
+                        isCharging = uiState.isCharging
+                    )
+                }
+
+                "mod_stopwatch" -> {
+                    StopwatchScreen()
+                }
+
                 "mod_apps" -> {
                     AppLauncherScreen()
                 }
