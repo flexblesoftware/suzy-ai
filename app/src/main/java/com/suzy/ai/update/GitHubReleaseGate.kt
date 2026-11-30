@@ -1,0 +1,98 @@
+package com.suzy.ai.update
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import com.suzy.ai.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class GitHubReleaseInfo(
+    val tagName: String,
+    val releaseName: String,
+    val changelog: String,
+    val apkDownloadUrl: String,
+    val htmlUrl: String,
+    val isMandatory: Boolean,
+    val isNewerThanCurrent: Boolean
+)
+
+object GitHubReleaseGate {
+
+    suspend fun checkLatestRelease(owner: String, repo: String): Result<GitHubReleaseInfo> = withContext(Dispatchers.IO) {
+        val cleanOwner = owner.trim()
+        val cleanRepo = repo.trim()
+        if (cleanOwner.isBlank() || cleanRepo.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("GitHub owner/repo not configured"))
+        }
+        try {
+            val url = URL("https://api.github.com/repos/$cleanOwner/$cleanRepo/releases/latest")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 12000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "SuzyAI-Android")
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            conn.disconnect()
+            if (code !in 200..299) {
+                return@withContext Result.failure(IllegalStateException("GitHub API HTTP $code"))
+            }
+
+            val json = JSONObject(body)
+            val tag = json.optString("tag_name").trim()
+            val name = json.optString("name").ifBlank { tag }
+            val notes = json.optString("body").ifBlank { "No changelog provided." }
+            val htmlUrl = json.optString("html_url")
+            val assets = json.optJSONArray("assets")
+            var apkUrl = ""
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val a = assets.optJSONObject(i) ?: continue
+                    val n = a.optString("name")
+                    if (n.endsWith(".apk", ignoreCase = true)) {
+                        apkUrl = a.optString("browser_download_url")
+                        break
+                    }
+                }
+            }
+            val currentVer = BuildConfig.VERSION_NAME.trim().removePrefix("v")
+            val remoteVer = tag.removePrefix("v")
+            val isNewer = remoteVer.isNotBlank() && remoteVer != currentVer
+            val isOptional = notes.contains("[optional]", ignoreCase = true)
+
+            Result.success(
+                GitHubReleaseInfo(
+                    tagName = tag,
+                    releaseName = name,
+                    changelog = notes.take(600),
+                    apkDownloadUrl = apkUrl,
+                    htmlUrl = htmlUrl,
+                    isMandatory = !isOptional,
+                    isNewerThanCurrent = isNewer
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun openDownloadUrl(context: Context, info: GitHubReleaseInfo) {
+        val target = info.apkDownloadUrl.ifBlank { info.htmlUrl }
+        if (target.isBlank()) return
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        } catch (_: Exception) {
+        }
+    }
+}

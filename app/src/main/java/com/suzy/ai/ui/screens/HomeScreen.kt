@@ -331,6 +331,8 @@ fun HomeScreen(
                         onSelectModule = { activeHubModuleId = it },
                         uiState = uiState,
                         settings = settings,
+                        chatMessages = chatMessages,
+                        memories = memories,
                         tasks = tasks,
                         financeEntries = financeEntries,
                         habits = habits,

@@ -4,9 +4,9 @@ echo "[1/5] Removing deprecated GeminiChatClient.kt (if present)..."
 rm -f app/src/main/java/com/suzy/ai/network/GeminiChatClient.kt
 echo "[2/5] Patching AndroidManifest.xml..."
 python3 patch_manifest_and_push.py
-echo "[3/5] Staging Suzy AI v6.1: Dedicated Studios for Chat Providers, Gemini Live, GitHub Updates & Tool Registry..."
+echo "[3/5] Staging Suzy AI v6.2 Phase 2 Complete Upgrade..."
 git add -A
-git commit -m "Suzy AI v6.1: Separate dedicated Settings Studios for Chat AI Providers (Test/Fetch), Gemini Live Voice, GitHub Updates & Tool Registry" || true
+git commit -m "Suzy AI v6.2 Phase 2: App PIN Lock, Universal Local Search, Secret-Free Backup & Diagnostics, GitHub Release Mandatory Gate & Complete Docs" || true
 echo "[4/5] Pushing to GitHub..."
 git push
 echo "[5/5] Watching GitHub Actions Cloud Build..."

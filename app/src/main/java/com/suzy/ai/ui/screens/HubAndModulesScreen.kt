@@ -119,6 +119,9 @@ import com.suzy.ai.data.PlannerTaskItem
 import com.suzy.ai.data.SavedTranscript
 import com.suzy.ai.data.SecurityAuditItem
 import com.suzy.ai.data.SuzyCatalog
+import com.suzy.ai.data.ChatMessageItem
+import com.suzy.ai.data.DataBackupManager
+import com.suzy.ai.data.MemoryItem
 import com.suzy.ai.data.SuzySettings
 import com.suzy.ai.ui.components.GlassCard
 import com.suzy.ai.ui.theme.NeonCyan
@@ -144,6 +147,8 @@ fun HubAndModulesScreen(
     onSelectModule: (String?) -> Unit,
     uiState: SuzyUiState,
     settings: SuzySettings,
+    chatMessages: List<ChatMessageItem> = emptyList(),
+    memories: List<MemoryItem> = emptyList(),
     tasks: List<PlannerTaskItem>,
     financeEntries: List<FinanceEntryItem>,
     habits: List<HabitEntryItem>,
@@ -200,7 +205,9 @@ fun HubAndModulesScreen(
         DedicatedHubModule("mod_tactical", "Jarvis Tactical Radar", "Compass, Wi-Fi, Decibel, Steps, Battery & Storage", "53-57, 70, 102", Icons.Rounded.Explore, Color(0xFF38BDF8)),
         DedicatedHubModule("mod_automation", "Macros, Webhooks & GitHub", "Command Simulator, Termux Webhooks & Build Radar", "19, 23, 36, 61", Icons.Rounded.Terminal, NeonPink),
         DedicatedHubModule("mod_sanctuary", "Sanctuary & Audio Lab", "Night Sleep Mixer, Loudness Boost & Driving HUD", "5, 17, 60", Icons.Rounded.NightlightRound, Color(0xFF818CF8)),
-        DedicatedHubModule("mod_settings", "8 Settings Studios", "API, Voices, Personas, Sensors & Permissions", "37-48", Icons.Rounded.Settings, NeonPurple)
+        DedicatedHubModule("mod_search", "Universal Local Search", "Search Chats, Memories, Tasks, Notes, Finance & Tools", "SEARCH", Icons.Rounded.Search, NeonCyan),
+        DedicatedHubModule("mod_backup", "Backup & Diagnostics", "Secret-Free JSON Export, Storage & System Health", "BACKUP", Icons.Rounded.Shield, Color(0xFF34D399)),
+        DedicatedHubModule("mod_settings", "13 Settings Studios", "Chat Providers, Gemini Live, Updates, Tools & Permissions", "STUDIO", Icons.Rounded.Settings, NeonPurple)
     )
 
     val filteredModules = remember(searchQuery) {
@@ -304,6 +311,57 @@ fun HubAndModulesScreen(
             }
 
             when (activeModuleId) {
+                "mod_search" -> {
+                    UniversalSearchScreen(
+                        chatMessages = chatMessages,
+                        memories = memories,
+                        tasks = tasks,
+                        notes = notes,
+                        financeEntries = financeEntries,
+                        onRunCommand = onRunCommand
+                    )
+                }
+
+                "mod_backup" -> {
+                    var backupStatus by remember { mutableStateOf("") }
+                    GlassCard(accentBorder = Color(0xFF34D399), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("LOCAL BACKUP & DIAGNOSTICS (SECRET-FREE)", color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("App Version: v${BuildConfig.VERSION_NAME} | Chat Provider: ${settings.chatProvider.uppercase()} (${settings.chatModelId})", color = TextPrimary, fontSize = 12.sp)
+                            Text("Live Model: ${settings.modelId} | Battery: ${uiState.batteryPercent}%", color = TextSecondary, fontSize = 11.sp)
+                            Text("Memories: ${memories.size} | Tasks: ${tasks.size} | Notes: ${notes.size} | Finance: ${financeEntries.size}", color = TextSecondary, fontSize = 11.sp)
+
+                            Button(
+                                onClick = {
+                                    val json = DataBackupManager.buildSecretFreeBackupJson(settings, memories, tasks, notes, financeEntries)
+                                    val res = DataBackupManager.saveBackupToAppStorage(context, json)
+                                    backupStatus = res.fold(
+                                        onSuccess = { "Saved secret-free backup: ${it.name}" },
+                                        onFailure = { "Backup failed: ${it.message}" }
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34D399)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("EXPORT SECRET-FREE JSON BACKUP", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+
+                            Button(
+                                onClick = {
+                                    val json = DataBackupManager.buildSecretFreeBackupJson(settings, memories, tasks, notes, financeEntries)
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("SuzyBackup", json))
+                                    backupStatus = "Secret-free JSON backup copied to clipboard!"
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("COPY BACKUP JSON TO CLIPBOARD", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+
+                            if (backupStatus.isNotBlank()) {
+                                Text(backupStatus, color = NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+
                 "mod_owner" -> {
                     OwnerVoiceIdScreen(
                         settings = settings,

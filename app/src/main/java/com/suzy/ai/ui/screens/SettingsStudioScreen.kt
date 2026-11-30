@@ -121,6 +121,7 @@ fun SettingsScreen(
     var githubRepoOwner by remember(current) { mutableStateOf(current.githubRepoOwner) }
     var githubRepoName by remember(current) { mutableStateOf(current.githubRepoName) }
     var mandatoryUpdateGate by remember(current) { mutableStateOf(current.mandatoryUpdateGateEnabled) }
+    var appLockEnabled by remember(current) { mutableStateOf(current.appLockEnabled) }
 
     var voiceName by remember(current) { mutableStateOf(current.voiceName) }
     var personaName by remember(current) { mutableStateOf(current.activePersonaName) }
@@ -182,6 +183,7 @@ fun SettingsScreen(
                 githubRepoOwner = githubRepoOwner,
                 githubRepoName = githubRepoName,
                 mandatoryUpdateGateEnabled = mandatoryUpdateGate,
+                appLockEnabled = appLockEnabled,
                 voiceName = voiceName,
                 activePersonaName = cleanName,
                 customNote = customNote,
@@ -753,7 +755,14 @@ fun SettingsScreen(
                                 OutlinedTextField(value = stealthCodeword, onValueChange = { stealthCodeword = it }, label = { Text("Stealth Panic Codeword") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text("Strict Owner-Only Command Lock", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("App Privacy PIN Lock on Launch", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("Require Master PIN whenever Suzy AI opens", color = TextSecondary, fontSize = 11.sp)
+                                    }
+                                    Switch(checked = appLockEnabled, onCheckedChange = { appLockEnabled = it })
+                                }
+                                Text("Strict Owner-Only Command Lock", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                         Text("Sensitive commands sirf Owner Passphrase/PIN se chalenge", color = TextSecondary, fontSize = 11.sp)
                                     }
                                     Switch(checked = ownerStrict, onCheckedChange = { ownerStrict = it })

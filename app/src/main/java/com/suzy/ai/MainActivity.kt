@@ -18,7 +18,10 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.suzy.ai.ui.components.UpdateDialog
+import com.suzy.ai.ui.screens.AppLockScreen
 import com.suzy.ai.ui.screens.HomeScreen
+import com.suzy.ai.update.GitHubReleaseGate
+import com.suzy.ai.update.GitHubReleaseInfo
 import com.suzy.ai.ui.screens.SettingsScreen
 import com.suzy.ai.ui.theme.SuzyTheme
 import com.suzy.ai.update.UpdateManager
@@ -61,6 +64,8 @@ class MainActivity : ComponentActivity() {
                 val medicalId by vm.medicalId.collectAsState()
 
                 var showSettings by remember { mutableStateOf(false) }
+                var isAppUnlocked by remember { mutableStateOf(false) }
+                var mandatoryRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
                 var initialStudioSection by remember { mutableIntStateOf(0) }
 
                 val scope = rememberCoroutineScope()
@@ -103,6 +108,16 @@ class MainActivity : ComponentActivity() {
                     updateManager.checkForUpdate(silent = true)
                 }
 
+                LaunchedEffect(settings.githubRepoOwner, settings.githubRepoName, settings.mandatoryUpdateGateEnabled) {
+                    if (settings.mandatoryUpdateGateEnabled && settings.githubRepoOwner.isNotBlank() && settings.githubRepoName.isNotBlank()) {
+                        GitHubReleaseGate.checkLatestRelease(settings.githubRepoOwner, settings.githubRepoName).onSuccess { info ->
+                            if (info.isNewerThanCurrent && info.isMandatory) {
+                                mandatoryRelease = info
+                            }
+                        }
+                    }
+                }
+
                 LaunchedEffect(settings.backgroundGuardEnabled) {
                     vm.syncBackgroundGuard(settings.backgroundGuardEnabled)
                 }
@@ -114,7 +129,30 @@ class MainActivity : ComponentActivity() {
                     onDismiss = { updateManager.dismissDialog() }
                 )
 
-                if (showSettings) {
+                val pendingGate = mandatoryRelease
+                if (settings.appLockEnabled && !isAppUnlocked) {
+                    AppLockScreen(
+                        expectedPin = settings.ownerPin,
+                        ownerName = settings.ownerName,
+                        onUnlocked = { isAppUnlocked = true }
+                    )
+                } else if (pendingGate != null) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = {},
+                        title = { androidx.compose.material3.Text("Mandatory Update: ${pendingGate.releaseName}") },
+                        text = { androidx.compose.material3.Text(pendingGate.changelog) },
+                        confirmButton = {
+                            androidx.compose.material3.Button(onClick = { GitHubReleaseGate.openDownloadUrl(this@MainActivity, pendingGate) }) {
+                                androidx.compose.material3.Text("DOWNLOAD APK")
+                            }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(onClick = { mandatoryRelease = null }) {
+                                androidx.compose.material3.Text("LATER (OFFLINE SAFE)")
+                            }
+                        }
+                    )
+                } else if (showSettings) {
                     SettingsScreen(
                         current = settings,
                         initialStudioSection = initialStudioSection,
