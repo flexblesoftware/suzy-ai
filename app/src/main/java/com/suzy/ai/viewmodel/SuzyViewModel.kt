@@ -588,54 +588,51 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             )
             _uiState.update { it.copy(isChatSending = true, streamingChatText = "") }
 
-            val agentPlan = SuzyAgentEngine.planAndExecuteTools(
-                context = appContext,
-                userMessage = cleanText,
-                settings = currentSet,
-                tools = suzyTools,
-                omniCommandSummary = executedSummary
-            )
-            _uiState.update { it.copy(lastAgentTrace = agentPlan.stepsExecuted) }
-
             val enriched = buildEnrichedSettings(currentSet)
-            val promptWithObservations = if (agentPlan.systemObservationContext.isNotBlank()) {
-                "$cleanText\n\n[AGENT TOOL OBSERVATIONS — Report only verified facts and cite URLs if present]:\n${agentPlan.systemObservationContext}"
-            } else cleanText
-
-            val result = OpenAiCompatChatClient.sendMessageStreaming(
+            val agentOutcome = SuzyAgentEngine.runAutonomousAgentTurn(
+                context = appContext,
                 settings = currentSet,
                 systemInstruction = enriched.systemPrompt,
                 history = chatMessages.value,
-                userMessage = promptWithObservations,
+                userMessage = cleanText,
                 imageBase64 = imageBase64,
+                preExecutedCommandSummary = executedSummary,
+                tools = suzyTools,
+                onExecuteDeviceCommand = { cmd -> executeOmniCommand(cmd, speakResponse = false) },
                 onToken = { tok ->
                     _uiState.update { cur -> cur.copy(streamingChatText = cur.streamingChatText + tok) }
                 }
             )
 
-            _uiState.update { it.copy(isChatSending = false, streamingChatText = "") }
-            result.fold(
-                onSuccess = { reply ->
-                    omniRepo.appendChatMessage(
-                        role = "model",
-                        personaName = currentSet.activePersonaName,
-                        text = reply,
-                        commandExecuted = executedSummary
-                    )
-                },
-                onFailure = { err ->
-                    val fallback = if (executedSummary.isNotBlank()) {
-                        "Command executed ($executedSummary), but Chat provider failed: ${err.message}"
-                    } else {
-                        "Chat provider error: ${err.message}"
-                    }
-                    omniRepo.appendChatMessage(
-                        role = "model",
-                        personaName = currentSet.activePersonaName,
-                        text = fallback
-                    )
+            val traceSummary = agentOutcome.traces.joinToString(" • ") { "${it.toolName} (${it.status})" }
+            _uiState.update {
+                it.copy(
+                    isChatSending = false,
+                    streamingChatText = "",
+                    lastAgentTrace = agentOutcome.traces
+                )
+            }
+
+            if (agentOutcome.errorMessage == null && agentOutcome.finalReply.isNotBlank()) {
+                omniRepo.appendChatMessage(
+                    role = "model",
+                    personaName = currentSet.activePersonaName,
+                    text = agentOutcome.finalReply,
+                    commandExecuted = traceSummary.ifBlank { executedSummary }
+                )
+            } else {
+                val fallback = if (traceSummary.isNotBlank()) {
+                    "Executed: $traceSummary\n\n(Note: ${agentOutcome.errorMessage ?: "No text reply"})"
+                } else {
+                    "Chat provider error: ${agentOutcome.errorMessage ?: "Unknown error"}"
                 }
-            )
+                omniRepo.appendChatMessage(
+                    role = "model",
+                    personaName = currentSet.activePersonaName,
+                    text = fallback,
+                    commandExecuted = traceSummary
+                )
+            }
         }
     }
 
@@ -753,8 +750,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
     fun onAppMovedToBackground() {
         isAppInForeground = false
+        externalMicGuard.isSuzyInForeground = false
         if (settings.value.externalMicCoexistenceEnabled && !isSessionActive() && !isRecordingVoiceprint) {
-            // Immediately release hardware mic completely so Gemini, Claude, WhatsApp work with 0% conflict
             CallAnnouncerService.stopGuard(appContext)
             _uiState.update {
                 it.copy(
@@ -768,6 +765,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
     fun onAppReturnedToForeground() {
         isAppInForeground = true
+        externalMicGuard.isSuzyInForeground = true
+        externalMicGuard.clearYieldNow()
         if (!isSessionActive() && !isRecordingVoiceprint) {
             _uiState.update { it.copy(isExternalMicYielded = false, externalMicReason = "") }
             if (settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled) {
@@ -919,6 +918,10 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 promptBuilder.append("\n- (${mem.category}) ${mem.content}")
             }
         }
+        promptBuilder.append("\n\n[CORE INTELLIGENCE & EXECUTION RULES]:")
+        promptBuilder.append("\n1. Be sharp, logical, accurate, and genuinely helpful. Never give childish, evasive, or foolish answers.")
+        promptBuilder.append("\n2. When the user asks for device control, app installation/opening/uninstallation, web search, location, or battery status, use your registered tools and report ONLY verified results.")
+        promptBuilder.append("\n3. For coding, writing, analysis, or explanations, give clear, complete, structured answers. For casual chat or voice calls, keep responses concise and natural.")
         return base.copy(systemPrompt = promptBuilder.toString())
     }
 
@@ -1185,6 +1188,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             return
         }
         val gen = ++sessionGeneration
+        activeCallVoiceName = baseSettings.voiceName
+        activeCallModelId = baseSettings.modelId
+        activeCallApiKey = activeKey
         pendingWakeGreetingPrompt = initialWakePrompt
         externalMicGuard.isSuzyActivelyRecording = true
         AnnouncerStateBridge.isLiveCallSessionActive = true
@@ -1247,9 +1253,22 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         }
     }
 
+    @Volatile
+    private var activeCallVoiceName: String = ""
+    @Volatile
+    private var activeCallModelId: String = ""
+    @Volatile
+    private var activeCallApiKey: String = ""
+
     private fun hotReloadIfActive(updatedSettings: SuzySettings) {
         if (isSessionActive()) {
-            startSession(updatedSettings)
+            val newKey = updatedSettings.apiKey.ifBlank { updatedSettings.backupApiKey }
+            val needsReconnect = updatedSettings.voiceName != activeCallVoiceName ||
+                updatedSettings.modelId != activeCallModelId ||
+                newKey != activeCallApiKey
+            if (needsReconnect) {
+                startSession(updatedSettings)
+            }
         } else {
             CallAnnouncerService.syncWakeWordState(appContext)
             _uiState.update {

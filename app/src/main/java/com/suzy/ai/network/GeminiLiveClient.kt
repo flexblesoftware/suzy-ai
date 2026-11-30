@@ -87,7 +87,7 @@ class GeminiLiveClient(
             }
         }
         setupWatchdog = watchdog
-        mainHandler.postDelayed(watchdog, 7000L)
+        mainHandler.postDelayed(watchdog, 10000L)
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -142,7 +142,7 @@ class GeminiLiveClient(
     private fun tryNextFallbackOrError(reason: String) {
         cancelWatchdog()
         val modelUsed = activeModelUsed.ifBlank { "selected model" }
-        onError("Model '$modelUsed' rejected or timed out ($reason). No silent substitution performed — please explicitly select an officially supported Live model (e.g. models/gemini-2.5-flash-native-audio-preview-12-2025) in Settings > Gemini Live Voice.")
+        onError("Live Voice handshake failed on '$modelUsed' ($reason). Check your Gemini API key or select models/gemini-2.5-flash-native-audio-preview-12-2025 in Settings > 2. Gemini Live Voice Studio.")
     }
 
     private fun cancelWatchdog() {

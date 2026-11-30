@@ -1,5 +1,6 @@
 package com.suzy.ai.audio
 
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.media.AudioManager
@@ -7,6 +8,7 @@ import android.media.AudioRecordingConfiguration
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import com.suzy.ai.service.AnnouncerStateBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -33,6 +35,9 @@ class ExternalMicCoexistenceGuard(
     var isSuzyActivelyRecording: Boolean = false
 
     @Volatile
+    var isSuzyInForeground: Boolean = true
+
+    @Volatile
     private var cooldownUntilMs: Long = 0L
 
     @Volatile
@@ -41,7 +46,6 @@ class ExternalMicCoexistenceGuard(
     private var monitorJob: Job? = null
 
     private val externalVoicePackages = setOf(
-        "com.google.android.googlequicksearchbox",
         "com.google.android.apps.bard",
         "com.anthropic.claude",
         "com.openai.chatgpt",
@@ -59,11 +63,14 @@ class ExternalMicCoexistenceGuard(
     private val recordingCallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         object : AudioManager.AudioRecordingCallback() {
             override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>?) {
+                if (!enabled) return
                 val count = configs?.size ?: 0
-                val externalActive = if (isSuzyActivelyRecording) count > 1 else count > 0
-                if (externalActive) {
-                    cooldownUntilMs = System.currentTimeMillis() + 14_000L
-                    setYieldState(true, "External App Using Mic (Gemini/Claude Safe)")
+                val suzyUsingMic = isSuzyActivelyRecording || AnnouncerStateBridge.isWakeWordListening
+                // Only yield if a SECOND app grabs the mic concurrently, or Suzy is in background and another app records
+                val externalConflict = if (suzyUsingMic) count > 1 else (!isSuzyInForeground && count > 0)
+                if (externalConflict) {
+                    cooldownUntilMs = System.currentTimeMillis() + 8_000L
+                    setYieldState(true, "Mic Yielded to External App")
                 }
             }
         }
@@ -80,7 +87,7 @@ class ExternalMicCoexistenceGuard(
         monitorJob = scope.launch {
             while (isActive) {
                 evaluateCoexistence()
-                delay(750L)
+                delay(1500L)
             }
         }
     }
@@ -101,6 +108,13 @@ class ExternalMicCoexistenceGuard(
         setYieldState(true, label)
     }
 
+    fun clearYieldNow() {
+        cooldownUntilMs = 0L
+        if (isYieldedToExternalApp) {
+            setYieldState(false, "")
+        }
+    }
+
     private fun evaluateCoexistence() {
         if (!enabled) {
             if (isYieldedToExternalApp) setYieldState(false, "")
@@ -109,30 +123,35 @@ class ExternalMicCoexistenceGuard(
 
         val now = System.currentTimeMillis()
 
+        // Never self-trip while Suzy is actively in foreground and no second app is recording
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             val count = try {
                 audioManager?.activeRecordingConfigurations?.size ?: 0
             } catch (_: Exception) { 0 }
-            val externalActive = if (isSuzyActivelyRecording) count > 1 else count > 0
-            if (externalActive) {
-                cooldownUntilMs = now + 14_000L
+            val suzyUsingMic = isSuzyActivelyRecording || AnnouncerStateBridge.isWakeWordListening
+            val externalConflict = if (suzyUsingMic) count > 1 else (!isSuzyInForeground && count > 0)
+            if (externalConflict) {
+                cooldownUntilMs = now + 8_000L
                 setYieldState(true, "External App Mic Active")
                 return
             }
         }
 
-        val fgPkg = detectForegroundPackage()
-        if (fgPkg != null && fgPkg != context.packageName && externalVoicePackages.contains(fgPkg)) {
-            cooldownUntilMs = now + 5_000L
-            val niceName = when {
-                fgPkg.contains("bard") || fgPkg.contains("quicksearchbox") -> "Google Gemini"
-                fgPkg.contains("claude") -> "Claude AI"
-                fgPkg.contains("chatgpt") -> "ChatGPT"
-                fgPkg.contains("whatsapp") -> "WhatsApp"
-                else -> "Voice App"
+        // Only inspect external foreground apps when Suzy itself is NOT in foreground
+        if (!isSuzyInForeground) {
+            val fgPkg = detectRecentForegroundEventPackage()
+            if (fgPkg != null && fgPkg != context.packageName && externalVoicePackages.contains(fgPkg)) {
+                cooldownUntilMs = now + 5_000L
+                val niceName = when {
+                    fgPkg.contains("bard") -> "Google Gemini"
+                    fgPkg.contains("claude") -> "Claude AI"
+                    fgPkg.contains("chatgpt") -> "ChatGPT"
+                    fgPkg.contains("whatsapp") -> "WhatsApp"
+                    else -> "Voice App"
+                }
+                setYieldState(true, "Mic Yielded to $niceName")
+                return
             }
-            setYieldState(true, "Mic Yielded to $niceName")
-            return
         }
 
         if (now < cooldownUntilMs) {
@@ -147,12 +166,20 @@ class ExternalMicCoexistenceGuard(
         }
     }
 
-    private fun detectForegroundPackage(): String? {
+    private fun detectRecentForegroundEventPackage(): String? {
         return try {
             val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
             val end = System.currentTimeMillis()
-            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, end - 10_000L, end)
-            stats?.maxByOrNull { it.lastTimeUsed }?.packageName
+            val events = usm.queryEvents(end - 5_000L, end)
+            val event = UsageEvents.Event()
+            var latestPkg: String? = null
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                    latestPkg = event.packageName
+                }
+            }
+            latestPkg
         } catch (_: Exception) {
             null
         }

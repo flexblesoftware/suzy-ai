@@ -90,6 +90,17 @@ object OmniCommandRouter {
         "लॉक स्क्रीन" to "lock screen",
         "ब्राइटनेस" to "brightness",
         "वॉल्यूम" to "volume",
+        "आवाज़" to "volume",
+        "आवाज" to "volume",
+        "साउंड" to "volume",
+        "जलाओ" to "on karo",
+        "बुझाओ" to "off karo",
+        "बढ़ाओ" to "up",
+        "कम करो" to "down",
+        "घटाओ" to "down",
+        "कॉल लगाओ" to "call",
+        "मैसेज भेजो" to "whatsapp",
+        "व्हाट्सएप पर" to "whatsapp",
         "टाइमर" to "timer",
         "ऐप" to "app",
         "और" to "aur",
@@ -374,12 +385,24 @@ object OmniCommandRouter {
         }
         if (lower.contains("brightness")) {
             checkOwnerPermission("Modify System Brightness")?.let { return it }
-            val num = Regex("\\d+").find(lower)?.value?.toIntOrNull()?.coerceIn(5, 100) ?: 60
+            val explicit = Regex("\\d+").find(lower)?.value?.toIntOrNull()?.coerceIn(5, 100)
+            val num = explicit ?: when {
+                lower.contains("full") || lower.contains("max") || lower.contains("100") -> 100
+                lower.contains("up") || lower.contains("badhao") || lower.contains("zyada") || lower.contains("high") -> 85
+                lower.contains("down") || lower.contains("kam") || lower.contains("low") || lower.contains("dim") -> 25
+                else -> 60
+            }
             return CommandExecutionOutcome(true, tools.setBrightnessPercent(num))
         }
-        if (lower.contains("volume")) {
-            val num = Regex("\\d+").find(lower)?.value?.toIntOrNull()?.coerceIn(0, 100)
-                ?: if (lower.contains("full") || lower.contains("max")) 100 else if (lower.contains("mute") || lower.contains("zero")) 0 else 70
+        if (lower.contains("volume") || lower.contains("awaz") || lower.contains("sound")) {
+            val explicit = Regex("\\d+").find(lower)?.value?.toIntOrNull()?.coerceIn(0, 100)
+            val num = explicit ?: when {
+                lower.contains("full") || lower.contains("max") -> 100
+                lower.contains("mute") || lower.contains("zero") || lower.contains("band") -> 0
+                lower.contains("up") || lower.contains("badhao") || lower.contains("tez") || lower.contains("high") -> 85
+                lower.contains("down") || lower.contains("kam") || lower.contains("low") || lower.contains("dheeme") -> 30
+                else -> 70
+            }
             val stream = when {
                 lower.contains("alarm") -> "alarm"
                 lower.contains("ring") -> "ring"
@@ -501,6 +524,33 @@ object OmniCommandRouter {
                 return CommandExecutionOutcome(true, "Logged ₹${amt.toInt()} in $kind", addFinanceEntry = Triple(kind, norm, amt))
             }
         }
+        // Direct Phone Dialer Command (e.g. "call 9876543210")
+        if ((lower.startsWith("call ") || lower.contains("par call")) && !lower.contains("history") && !lower.contains("announcer")) {
+            val digits = norm.filter { it.isDigit() || it == '+' }
+            if (digits.length >= 3) {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                    return CommandExecutionOutcome(true, "Opened phone dialer for $digits")
+                } catch (_: Exception) {}
+            }
+        }
+
+        // Direct WhatsApp Message Command (e.g. "whatsapp 9876543210 Hello boss")
+        if (lower.startsWith("whatsapp ") && !lower.contains("kholo") && !lower.contains("open") && !lower.contains("install") && !lower.contains("download")) {
+            val rest = norm.substringAfter(" ").trim()
+            val phoneDigits = rest.substringBefore(" ").filter { it.isDigit() }
+            val msgText = rest.substringAfter(" ", "").trim().ifBlank { "Hello!" }
+            if (phoneDigits.length >= 10) {
+                val uri = Uri.parse("https://api.whatsapp.com/send?phone=$phoneDigits&text=${Uri.encode(msgText)}")
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                    return CommandExecutionOutcome(true, "Opened WhatsApp chat for $phoneDigits")
+                } catch (_: Exception) {}
+            }
+        }
+
         if (lower.contains("youtube")) {
             val query = norm.replace(Regex("(?i)suji|suzy|vikram|youtube par|youtube|chalao|play|open|kholo"), "").trim()
             val intent = if (query.isBlank()) {

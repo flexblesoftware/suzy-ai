@@ -19,6 +19,18 @@ data class ChatProviderSpec(
     val defaultModel: String
 )
 
+data class LlmToolCallRequest(
+    val id: String,
+    val name: String,
+    val argumentsJson: String
+)
+
+data class LlmTurnResponse(
+    val assistantText: String,
+    val toolCalls: List<LlmToolCallRequest>,
+    val rawAssistantMessageJson: JSONObject?
+)
+
 object OpenAiCompatChatClient {
 
     val providers: List<ChatProviderSpec> = listOf(
@@ -128,18 +140,125 @@ object OpenAiCompatChatClient {
         }
     }
 
-    suspend fun sendMessageStreaming(
-        settings: SuzySettings,
+    fun buildAgentToolsSchema(): JSONArray {
+        return JSONArray().apply {
+            put(JSONObject().apply {
+                put("type", "function")
+                put("function", JSONObject().apply {
+                    put("name", "execute_device_or_app_command")
+                    put("description", "Execute any Android device control, hardware toggle, app launch/install/uninstall, alarm/timer, note, finance entry, WhatsApp/SMS/Call, or multi-step command pipeline.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "object")
+                        put("properties", JSONObject().apply {
+                            put("command", JSONObject().apply {
+                                put("type", "string")
+                                put("description", "Clear imperative command string, e.g. 'flashlight on karo', 'brightness 40% karo', 'install_and_open:meesho', 'uninstall meesho', 'whatsapp 9876543210 Hello'")
+                            })
+                        })
+                        put("required", JSONArray().put("command"))
+                    })
+                })
+            })
+
+            put(JSONObject().apply {
+                put("type", "function")
+                put("function", JSONObject().apply {
+                    put("name", "web_search")
+                    put("description", "Search the live internet for up-to-date news, weather, prices, sports scores, facts, or technical documentation.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "object")
+                        put("properties", JSONObject().apply {
+                            put("query", JSONObject().apply {
+                                put("type", "string")
+                                put("description", "Search query")
+                            })
+                        })
+                        put("required", JSONArray().put("query"))
+                    })
+                })
+            })
+
+            put(JSONObject().apply {
+                put("type", "function")
+                put("function", JSONObject().apply {
+                    put("name", "get_current_location")
+                    put("description", "Get the user's current foreground GPS/network location, coordinates, accuracy, and street/city address.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "object")
+                        put("properties", JSONObject())
+                    })
+                })
+            })
+
+            put(JSONObject().apply {
+                put("type", "function")
+                put("function", JSONObject().apply {
+                    put("name", "get_battery_and_device_status")
+                    put("description", "Get live phone battery percentage, charging status, temperature, free storage, and RAM usage.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "object")
+                        put("properties", JSONObject())
+                    })
+                })
+            })
+        }
+    }
+
+    fun buildInitialMessages(
         systemInstruction: String,
         history: List<ChatMessageItem>,
         userMessage: String,
-        imageBase64: String? = null,
-        onToken: (String) -> Unit = {}
-    ): Result<String> = withContext(Dispatchers.IO) {
+        imageBase64: String?
+    ): JSONArray {
+        val messages = JSONArray()
+        messages.put(JSONObject().apply {
+            put("role", "system")
+            put("content", systemInstruction)
+        })
+        history.takeLast(14).forEach { msg ->
+            val role = if (msg.role == "user") "user" else "assistant"
+            messages.put(JSONObject().apply {
+                put("role", role)
+                put("content", msg.text)
+            })
+        }
+        if (!imageBase64.isNullOrBlank()) {
+            val contentParts = JSONArray().apply {
+                put(JSONObject().apply {
+                    put("type", "text")
+                    put("text", userMessage)
+                })
+                put(JSONObject().apply {
+                    put("type", "image_url")
+                    put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$imageBase64"))
+                })
+            }
+            messages.put(JSONObject().apply {
+                put("role", "user")
+                put("content", contentParts)
+            })
+        } else {
+            messages.put(JSONObject().apply {
+                put("role", "user")
+                put("content", userMessage)
+            })
+        }
+        return messages
+    }
+
+    /**
+     * Executes a single non-streaming tool-aware completion step so the LLM can invoke
+     * structured function calls (web_search, get_current_location, execute_device_or_app_command, etc.).
+     */
+    suspend fun requestToolTurn(
+        settings: SuzySettings,
+        messages: JSONArray,
+        tools: JSONArray
+    ): Result<LlmTurnResponse> = withContext(Dispatchers.IO) {
         val (baseUrl, apiKey, modelId) = resolveProviderEndpoint(settings)
         if (apiKey.isBlank()) {
             return@withContext Result.failure(
-                IllegalStateException("Chat API key is missing for ${settings.chatProvider.uppercase()}. Open Settings > Chat AI Providers to configure Groq, OpenRouter, or Custom OpenAI-compatible API.")
+                IllegalStateException("Chat API key is missing for ${settings.chatProvider.uppercase()}. Open Settings > 1. Chat AI Providers Studio to configure Groq, OpenRouter, or Custom OpenAI-compatible API.")
             )
         }
         if (baseUrl.contains("generativelanguage.googleapis.com", ignoreCase = true)) {
@@ -149,44 +268,105 @@ object OpenAiCompatChatClient {
         }
 
         try {
-            val messages = JSONArray()
-            messages.put(JSONObject().apply {
-                put("role", "system")
-                put("content", systemInstruction)
-            })
-            history.takeLast(14).forEach { msg ->
-                val role = if (msg.role == "user") "user" else "assistant"
-                messages.put(JSONObject().apply {
-                    put("role", role)
-                    put("content", msg.text)
-                })
-            }
-            if (!imageBase64.isNullOrBlank()) {
-                val contentParts = JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("type", "text")
-                        put("text", userMessage)
-                    })
-                    put(JSONObject().apply {
-                        put("type", "image_url")
-                        put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$imageBase64"))
-                    })
-                }
-                messages.put(JSONObject().apply {
-                    put("role", "user")
-                    put("content", contentParts)
-                })
-            } else {
-                messages.put(JSONObject().apply {
-                    put("role", "user")
-                    put("content", userMessage)
-                })
-            }
-
             val payload = JSONObject().apply {
                 put("model", modelId)
                 put("messages", messages)
-                put("temperature", settings.temperature.toDouble().coerceIn(0.0, 1.5))
+                put("temperature", settings.temperature.toDouble().coerceIn(0.0, 1.2))
+                put("stream", false)
+                if (tools.length() > 0) {
+                    put("tools", tools)
+                    put("tool_choice", "auto")
+                }
+            }
+
+            val conn = (URL("$baseUrl/chat/completions").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 30000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Authorization", "Bearer $apiKey")
+                if (baseUrl.contains("openrouter.ai")) {
+                    setRequestProperty("HTTP-Referer", "https://github.com/suzy-ai")
+                    setRequestProperty("X-Title", "Suzy AI")
+                }
+            }
+
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(payload.toString())
+                writer.flush()
+            }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            conn.disconnect()
+
+            if (code !in 200..299) {
+                return@withContext Result.failure(IllegalStateException("HTTP $code: ${body.take(220)}"))
+            }
+
+            val root = JSONObject(body)
+            val msgObj = root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                ?: return@withContext Result.failure(IllegalStateException("Malformed response from ${settings.chatProvider.uppercase()}"))
+
+            val text = msgObj.optString("content").orEmpty().trim()
+            val tcArr = msgObj.optJSONArray("tool_calls")
+            val calls = buildList {
+                if (tcArr != null) {
+                    for (i in 0 until tcArr.length()) {
+                        val tc = tcArr.optJSONObject(i) ?: continue
+                        val fn = tc.optJSONObject("function") ?: continue
+                        add(
+                            LlmToolCallRequest(
+                                id = tc.optString("id").ifBlank { "call_$i" },
+                                name = fn.optString("name"),
+                                argumentsJson = fn.optString("arguments", "{}")
+                            )
+                        )
+                    }
+                }
+            }
+            Result.success(LlmTurnResponse(text, calls, msgObj))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendMessageStreaming(
+        settings: SuzySettings,
+        systemInstruction: String,
+        history: List<ChatMessageItem>,
+        userMessage: String,
+        imageBase64: String? = null,
+        onToken: (String) -> Unit = {}
+    ): Result<String> {
+        val messages = buildInitialMessages(systemInstruction, history, userMessage, imageBase64)
+        return streamFromMessages(settings, messages, onToken)
+    }
+
+    suspend fun streamFromMessages(
+        settings: SuzySettings,
+        messages: JSONArray,
+        onToken: (String) -> Unit = {}
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val (baseUrl, apiKey, modelId) = resolveProviderEndpoint(settings)
+        if (apiKey.isBlank()) {
+            return@withContext Result.failure(
+                IllegalStateException("Chat API key is missing for ${settings.chatProvider.uppercase()}. Open Settings > 1. Chat AI Providers Studio to configure Groq, OpenRouter, or Custom OpenAI-compatible API.")
+            )
+        }
+        if (baseUrl.contains("generativelanguage.googleapis.com", ignoreCase = true)) {
+            return@withContext Result.failure(
+                IllegalStateException("Gemini is reserved for Live Voice only. Please use Groq, OpenRouter, or a Custom OpenAI-compatible endpoint for Chat.")
+            )
+        }
+
+        try {
+            val payload = JSONObject().apply {
+                put("model", modelId)
+                put("messages", messages)
+                put("temperature", settings.temperature.toDouble().coerceIn(0.0, 1.2))
                 put("stream", true)
             }
 

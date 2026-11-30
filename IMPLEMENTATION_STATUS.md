@@ -1,10 +1,11 @@
-# Implementation Status — Suzy AI v10.0 (Autonomous Multi-Step Pro AI Agent)
+# Implementation Status — Suzy AI v11.0 (Mic Stability & True LLM Function-Calling Agent)
 
-- **Autonomous Multi-Step Command Pipeline (`OmniCommandRouter.kt` + `JarvisMacroEngine.kt` + `SuzyTools.kt`):**
-  - Full Devanagari Hindi + Hinglish + English normalization (`"suji Play Store खोलो, मीशो ऐप डाउनलोड करो, डाउनलोड होने के बाद उसे ओपन करो"`).
-  - Cross-step pronoun/entity resolution (`"उसे"`, `"usko"`, `"it"` -> `"meesho"`).
-  - Real `installWaitAndOpenApp` watcher: opens Play Store details/search, triggers Accessibility Install click, polls `PackageManager` up to 90s with live progress, and auto-launches the app immediately upon install completion.
-- **Command-Driven & UI-Driven Confirmation Gate (`PendingConfirmationRequest`):**
-  - High-risk commands (such as app uninstall/delete) trigger a confirmation prompt that can be approved or cancelled by voice/chat command (`"confirm"` / `"cancel"`) or 1-tap UI buttons.
-- **Multimodal Vision Chat (`OpenAiCompatChatClient.kt`):** Image attachments now encode as OpenAI-compatible `image_url` base64 parts for vision models.
-- **Full Audit & Dead-Feature Cleanup:** Fixed 1–16 Settings Studio numbering, wired ORB color swatches, audio profile presets, announcer repeat counts, roast/jealousy personality parameters, Vision Camera/Screenshot buttons, Direct Dialer/SMS/WhatsApp launcher, and live hardware sensor availability readout.
+- **Mic ON/OFF Oscillation Fix (`ExternalMicCoexistenceGuard.kt` + `SuzyViewModel.kt`):**
+  - Eliminated the self-tripping mic loop where `ExternalMicCoexistenceGuard` mistook Suzy's own `SpeechRecognizer` wake-word session (`count == 1`) for an external app and killed/restarted the mic every few seconds.
+  - Switched foreground package detection to `UsageEvents.Event.MOVE_TO_FOREGROUND` (only when Suzy is in background).
+  - Prevented mid-call WebSocket/mic restarts when non-voice settings (theme, ORB style, brightness, volume, DND) change during a Live Voice call.
+  - Defaulted Live Voice model to `models/gemini-2.5-flash-native-audio-preview-12-2025` so Live Voice connects reliably without immediate model mismatch failures.
+- **Voiceprint Mismatch Calibration (`VoiceprintEngine.kt`):**
+  - Calibrated mobile microphone VAD threshold (`rms > 210`) and pitch tolerance (`40 Hz`) to eliminate false `"Voice Mismatch"` errors.
+- **True LLM Function/Tool Calling (`OpenAiCompatChatClient.kt` + `SuzyAgentEngine.kt`):**
+  - Added OpenAI-compatible `tools` + `tool_choice: "auto"` multi-round execution loop so Groq/OpenRouter/Custom models can autonomously call `execute_device_or_app_command`, `web_search`, `get_current_location`, and `get_battery_and_device_status`, verify results, and respond intelligently.

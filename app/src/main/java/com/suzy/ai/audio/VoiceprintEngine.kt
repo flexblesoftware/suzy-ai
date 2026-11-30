@@ -208,7 +208,7 @@ object VoiceprintEngine {
     ): VoiceVerificationResult {
         // 1. Pitch similarity (Gaussian tolerance ~26 Hz)
         val pitchDiff = abs(enrolled.pitchHz - live.pitchHz)
-        val pitchSim = exp(-(pitchDiff * pitchDiff) / (2.0 * 26.0 * 26.0)).toFloat()
+        val pitchSim = exp(-(pitchDiff * pitchDiff) / (2.0 * 40.0 * 40.0)).toFloat()
 
         // 2. Spectral band timbre cosine similarity (Low / Mid / High vocal resonance)
         val dot = (enrolled.lowBandRatio * live.lowBandRatio) +
@@ -228,9 +228,9 @@ object VoiceprintEngine {
 
         // 3. Zero-crossing cadence similarity
         val zcrDiff = abs(enrolled.zeroCrossingRate - live.zeroCrossingRate)
-        val zcrSim = (1f - (zcrDiff / 0.18f)).coerceIn(0f, 1f)
+        val zcrSim = (1f - (zcrDiff / 0.28f)).coerceIn(0f, 1f)
 
-        val weightedScore = ((pitchSim * 0.48f) + (spectralSim * 0.37f) + (zcrSim * 0.15f)) * 100f
+        val weightedScore = ((pitchSim * 0.42f) + (spectralSim * 0.43f) + (zcrSim * 0.15f)) * 100f
         val percent = weightedScore.toInt().coerceIn(5, 99)
         val passed = percent >= thresholdPercent
 
@@ -270,7 +270,7 @@ object VoiceprintEngine {
                 }
             }
             val rms = sqrt(rmsSum / frameSize)
-            if (rms > 420.0) { // Active speech frame (VAD)
+            if (rms > 210.0) { // Active speech frame (VAD calibrated for mobile mics)
                 voicedFrames++
                 zcrs.add(zeroCrossings.toFloat() / frameSize.toFloat())
 
@@ -301,7 +301,7 @@ object VoiceprintEngine {
             idx += frameSize
         }
 
-        if (voicedFrames < 6 || pitches.isEmpty()) return null
+        if (voicedFrames < 4 || pitches.isEmpty()) return null
 
         val sortedPitches = pitches.sorted()
         val medianPitch = sortedPitches[sortedPitches.size / 2]

@@ -42,7 +42,7 @@ data class SavedTranscript(
 data class SuzySettings(
     val apiKey: String = "",
     val backupApiKey: String = "",
-    val modelId: String = "models/gemini-3.8-live",
+    val modelId: String = "models/gemini-2.5-flash-native-audio-preview-12-2025",
     // Chat AI Providers (Groq / OpenRouter / Custom OpenAI-compatible — Gemini excluded from Chat)
     val chatProvider: String = "groq",
     val chatModelId: String = "llama-3.3-70b-versatile",
@@ -248,7 +248,7 @@ class SettingsRepository(private val context: Context) {
         SuzySettings(
             apiKey = SecureKeyStore.decrypt(prefs[Keys.API_KEY] ?: ""),
             backupApiKey = SecureKeyStore.decrypt(prefs[Keys.BACKUP_API_KEY] ?: ""),
-            modelId = prefs[Keys.MODEL_ID]?.ifBlank { "models/gemini-3.8-live" } ?: "models/gemini-3.8-live",
+            modelId = prefs[Keys.MODEL_ID]?.ifBlank { "models/gemini-2.5-flash-native-audio-preview-12-2025" } ?: "models/gemini-2.5-flash-native-audio-preview-12-2025",
             chatProvider = prefs[Keys.CHAT_PROVIDER] ?: "groq",
             chatModelId = prefs[Keys.CHAT_MODEL_ID] ?: "llama-3.3-70b-versatile",
             groqApiKey = SecureKeyStore.decrypt(prefs[Keys.GROQ_API_KEY] ?: ""),
