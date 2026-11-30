@@ -158,6 +158,8 @@ fun HomeScreen(
     onSendChatMessage: (String, String?, String) -> Unit,
     onSpeakInGeminiVoice: (String) -> Unit,
     onClearChat: () -> Unit,
+    onStopChatGeneration: () -> Unit = {},
+    onRegenerateLastChat: () -> Unit = {},
     onUpdateSettings: (SuzySettings) -> Unit,
     onRunOmniCommand: (String) -> Unit,
     onConsumeNavRoute: () -> Unit,
@@ -301,6 +303,9 @@ fun HomeScreen(
                         settings = settings,
                         messages = chatMessages,
                         isSending = uiState.isChatSending,
+                        streamingText = uiState.streamingChatText,
+                        onStopGeneration = onStopChatGeneration,
+                        onRegenerateLast = onRegenerateLastChat,
                         onSendMessage = onSendChatMessage,
                         onSpeakInGeminiVoice = onSpeakInGeminiVoice,
                         onClearChat = onClearChat
@@ -352,6 +357,7 @@ fun HomeScreen(
                         onToggleFinanceSettled = onToggleFinanceSettled,
                         onToggleHabit = onToggleHabit,
                         onAddHabit = onAddHabit,
+                        onAddMemory = onAddMemory,
                         onAddNote = onAddNote,
                         onToggleNote = onToggleNote,
                         onAddRule = onAddRule,
@@ -572,8 +578,8 @@ private fun OrbTab(
                 orbStyle = settings.orbStyle,
                 primaryColor = orbPrimary,
                 secondaryColor = orbSecondary,
-                glowIntensity = settings.orbGlowIntensity,
-                spinSpeed = settings.orbSpinSpeed
+                glowIntensity = if (settings.lowEffectsMode) 0.45f else settings.orbGlowIntensity,
+                spinSpeed = if (settings.lowEffectsMode) 0.35f else settings.orbSpinSpeed
             )
 
             Spacer(modifier = Modifier.height(8.dp))

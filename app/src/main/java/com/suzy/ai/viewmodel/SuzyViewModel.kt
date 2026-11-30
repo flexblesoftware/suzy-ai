@@ -87,6 +87,7 @@ data class SuzyUiState(
     val permissions: AppPermissionsStatus = AppPermissionsStatus(),
     val toolFeedback: String = "",
     val isChatSending: Boolean = false,
+    val streamingChatText: String = "",
     val pendingNavigationRoute: String? = null,
     val isExternalMicYielded: Boolean = false,
     val externalMicReason: String = ""
@@ -219,6 +220,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     private var timerJob: Job? = null
     private var countdownJob: Job? = null
     private var speechCommandJob: Job? = null
+    private var chatRequestJob: Job? = null
     private var sessionStartMillis: Long = 0L
     private val sessionTurnLines = mutableListOf<String>()
     private val userSpeechBuffer = StringBuilder()
@@ -488,7 +490,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         val currentSet = settings.value
         val executedSummary = executeOmniCommand(cleanText, speakResponse = false)
 
-        viewModelScope.launch {
+        chatRequestJob?.cancel()
+        chatRequestJob = viewModelScope.launch {
             omniRepo.appendChatMessage(
                 role = "user",
                 personaName = currentSet.ownerName,
@@ -496,7 +499,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 attachmentLabel = attachmentLabel,
                 commandExecuted = executedSummary
             )
-            _uiState.update { it.copy(isChatSending = true) }
+            _uiState.update { it.copy(isChatSending = true, streamingChatText = "") }
 
             val enriched = buildEnrichedSettings(currentSet)
             val result = OpenAiCompatChatClient.sendMessageStreaming(
@@ -505,10 +508,13 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 history = chatMessages.value,
                 userMessage = if (executedSummary.isNotBlank()) {
                     "$cleanText\n[SYSTEM NOTE: App already executed: $executedSummary. Confirm naturally in your persona style.]"
-                } else cleanText
+                } else cleanText,
+                onToken = { tok ->
+                    _uiState.update { cur -> cur.copy(streamingChatText = cur.streamingChatText + tok) }
+                }
             )
 
-            _uiState.update { it.copy(isChatSending = false) }
+            _uiState.update { it.copy(isChatSending = false, streamingChatText = "") }
             result.fold(
                 onSuccess = { reply ->
                     omniRepo.appendChatMessage(
@@ -542,6 +548,28 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             title = personaName,
             prompt = "Tum $personaName ho. Yeh message apne natural Hinglish persona andaaz mein padh kar sunao: \"$textToSpeak\""
         )
+    }
+
+
+    fun stopChatGeneration() {
+        chatRequestJob?.cancel()
+        chatRequestJob = null
+        val partial = _uiState.value.streamingChatText.trim()
+        _uiState.update { it.copy(isChatSending = false, streamingChatText = "") }
+        if (partial.isNotBlank()) {
+            viewModelScope.launch {
+                omniRepo.appendChatMessage(
+                    role = "model",
+                    personaName = settings.value.activePersonaName,
+                    text = "$partial [stopped]"
+                )
+            }
+        }
+    }
+
+    fun regenerateLastChatReply() {
+        val lastUser = chatMessages.value.lastOrNull { it.role == "user" } ?: return
+        sendChatMessage(lastUser.text, null, "")
     }
 
     fun clearChatHistory() {

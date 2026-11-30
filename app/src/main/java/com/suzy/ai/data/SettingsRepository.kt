@@ -55,6 +55,7 @@ data class SuzySettings(
     val githubRepoName: String = "",
     val mandatoryUpdateGateEnabled: Boolean = true,
     val appLockEnabled: Boolean = false,
+    val lowEffectsMode: Boolean = false,
     val voiceName: String = "Aoede",
     val activePersonaName: String = "Suzy",
     val activeMoodId: String = "romantic",
@@ -151,6 +152,7 @@ class SettingsRepository(private val context: Context) {
         val GITHUB_REPO = stringPreferencesKey("github_repo_v6")
         val MANDATORY_UPDATE_GATE = booleanPreferencesKey("mandatory_update_gate_v6")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled_v6")
+        val LOW_EFFECTS_MODE = booleanPreferencesKey("low_effects_mode_v6")
         val VOICE_NAME = stringPreferencesKey("voice_name")
         val PERSONA_NAME = stringPreferencesKey("persona_name")
         val ACTIVE_MOOD = stringPreferencesKey("active_mood")
@@ -250,6 +252,7 @@ class SettingsRepository(private val context: Context) {
             githubRepoName = prefs[Keys.GITHUB_REPO] ?: "",
             mandatoryUpdateGateEnabled = prefs[Keys.MANDATORY_UPDATE_GATE] ?: true,
             appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
+            lowEffectsMode = prefs[Keys.LOW_EFFECTS_MODE] ?: false,
             voiceName = prefs[Keys.VOICE_NAME] ?: "Aoede",
             activePersonaName = personaName,
             activeMoodId = prefs[Keys.ACTIVE_MOOD] ?: "romantic",
@@ -353,6 +356,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.GITHUB_REPO] = settings.githubRepoName.trim()
             prefs[Keys.MANDATORY_UPDATE_GATE] = settings.mandatoryUpdateGateEnabled
             prefs[Keys.APP_LOCK_ENABLED] = settings.appLockEnabled
+            prefs[Keys.LOW_EFFECTS_MODE] = settings.lowEffectsMode
             prefs[Keys.VOICE_NAME] = settings.voiceName.trim()
             prefs[Keys.PERSONA_NAME] = settings.activePersonaName.trim()
             prefs[Keys.ACTIVE_MOOD] = settings.activeMoodId.trim()

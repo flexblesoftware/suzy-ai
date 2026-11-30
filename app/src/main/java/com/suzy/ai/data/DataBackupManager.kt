@@ -99,4 +99,50 @@ object DataBackupManager {
             Result.failure(e)
         }
     }
+
+
+    data class ParsedBackupData(
+        val memories: List<Pair<String, String>>,
+        val tasks: List<String>,
+        val notes: List<Triple<String, String, String>>
+    )
+
+    fun parseBackupJson(rawJson: String): Result<ParsedBackupData> {
+        return try {
+            val root = JSONObject(rawJson.trim())
+            val memList = mutableListOf<Pair<String, String>>()
+            val memArr = root.optJSONArray("memories")
+            if (memArr != null) {
+                for (i in 0 until memArr.length()) {
+                    val o = memArr.optJSONObject(i) ?: continue
+                    val cat = o.optString("category", "Personal")
+                    val content = o.optString("content").trim()
+                    if (content.isNotBlank()) memList.add(cat to content)
+                }
+            }
+            val taskList = mutableListOf<String>()
+            val taskArr = root.optJSONArray("tasks")
+            if (taskArr != null) {
+                for (i in 0 until taskArr.length()) {
+                    val o = taskArr.optJSONObject(i) ?: continue
+                    val t = o.optString("title").trim()
+                    if (t.isNotBlank()) taskList.add(t)
+                }
+            }
+            val noteList = mutableListOf<Triple<String, String, String>>()
+            val noteArr = root.optJSONArray("notes")
+            if (noteArr != null) {
+                for (i in 0 until noteArr.length()) {
+                    val o = noteArr.optJSONObject(i) ?: continue
+                    val k = o.optString("kind", "MEMO")
+                    val t = o.optString("title").trim()
+                    val b = o.optString("body").trim()
+                    if (t.isNotBlank()) noteList.add(Triple(k, t, b))
+                }
+            }
+            Result.success(ParsedBackupData(memList, taskList, noteList))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 }

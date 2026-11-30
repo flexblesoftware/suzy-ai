@@ -206,6 +206,8 @@ class MainActivity : ComponentActivity() {
                         onSendChatMessage = { msg, imgB64, lbl -> vm.sendChatMessage(msg, imgB64, lbl) },
                         onSpeakInGeminiVoice = { vm.speakTextInGeminiVoice(it) },
                         onClearChat = { vm.clearChatHistory() },
+                        onStopChatGeneration = { vm.stopChatGeneration() },
+                        onRegenerateLastChat = { vm.regenerateLastChatReply() },
                         onUpdateSettings = { vm.updateSettings(it) },
                         onRunOmniCommand = { vm.executeOmniCommand(it, speakResponse = true) },
                         onConsumeNavRoute = { vm.consumeNavigationRoute() },

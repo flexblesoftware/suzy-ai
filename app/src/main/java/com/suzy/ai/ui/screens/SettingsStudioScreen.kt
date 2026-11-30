@@ -68,6 +68,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import com.suzy.ai.network.OpenAiCompatChatClient
 import com.suzy.ai.security.SecureKeyStore
 import com.suzy.ai.tools.ToolRegistry
+import com.suzy.ai.update.GitHubReleaseGate
 import kotlinx.coroutines.launch
 import com.suzy.ai.ui.components.GlassBackground
 import com.suzy.ai.ui.components.GlassCard
@@ -122,6 +123,8 @@ fun SettingsScreen(
     var githubRepoName by remember(current) { mutableStateOf(current.githubRepoName) }
     var mandatoryUpdateGate by remember(current) { mutableStateOf(current.mandatoryUpdateGateEnabled) }
     var appLockEnabled by remember(current) { mutableStateOf(current.appLockEnabled) }
+    var lowEffectsMode by remember(current) { mutableStateOf(current.lowEffectsMode) }
+    var releaseCheckMsg by remember { mutableStateOf("") }
 
     var voiceName by remember(current) { mutableStateOf(current.voiceName) }
     var personaName by remember(current) { mutableStateOf(current.activePersonaName) }
@@ -184,6 +187,7 @@ fun SettingsScreen(
                 githubRepoName = githubRepoName,
                 mandatoryUpdateGateEnabled = mandatoryUpdateGate,
                 appLockEnabled = appLockEnabled,
+                lowEffectsMode = lowEffectsMode,
                 voiceName = voiceName,
                 activePersonaName = cleanName,
                 customNote = customNote,
@@ -546,6 +550,28 @@ fun SettingsScreen(
                                     }
                                     Switch(checked = mandatoryUpdateGate, onCheckedChange = { mandatoryUpdateGate = it })
                                 }
+                                Button(
+                                    onClick = {
+                                        releaseCheckMsg = "Checking GitHub Releases..."
+                                        scope.launch {
+                                            val res = GitHubReleaseGate.checkLatestRelease(githubRepoOwner, githubRepoName)
+                                            releaseCheckMsg = res.fold(
+                                                onSuccess = { info ->
+                                                    if (info.isNewerThanCurrent) "Update found: ${info.tagName} (${if (info.isMandatory) "Mandatory" else "Optional"})"
+                                                    else "Up to date (Latest: ${info.tagName})"
+                                                },
+                                                onFailure = { "Check failed: ${it.message}" }
+                                            )
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("CHECK GITHUB RELEASE NOW", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                if (releaseCheckMsg.isNotBlank()) {
+                                    Text(releaseCheckMsg, color = NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
@@ -678,6 +704,13 @@ fun SettingsScreen(
                                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                                     Text("Mood-to-ORB Auto Color Sync", color = TextPrimary, fontSize = 13.sp)
                                     Switch(checked = moodAutoOrb, onCheckedChange = { moodAutoOrb = it })
+                                }
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Low-Effects / 4GB RAM Battery Mode", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("Reduces Orb glow & spin speed for modest hardware", color = TextSecondary, fontSize = 10.sp)
+                                    }
+                                    Switch(checked = lowEffectsMode, onCheckedChange = { lowEffectsMode = it })
                                 }
                             }
                         }

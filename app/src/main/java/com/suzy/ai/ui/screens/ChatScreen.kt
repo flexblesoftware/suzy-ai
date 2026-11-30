@@ -81,6 +81,9 @@ fun ChatScreen(
     settings: SuzySettings,
     messages: List<ChatMessageItem>,
     isSending: Boolean,
+    streamingText: String = "",
+    onStopGeneration: () -> Unit = {},
+    onRegenerateLast: () -> Unit = {},
     onSendMessage: (text: String, imageBase64: String?, attachmentLabel: String) -> Unit,
     onSpeakInGeminiVoice: (String) -> Unit,
     onClearChat: () -> Unit
@@ -357,13 +360,48 @@ fun ChatScreen(
         }
 
         if (isSending) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(vertical = 4.dp)
+            GlassCard(
+                shape = RoundedCornerShape(14.dp),
+                accentBorder = NeonPink,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = NeonPink)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("${settings.activePersonaName} is typing...", color = NeonPink, fontSize = 11.sp)
+                Column(modifier = Modifier.padding(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp, color = NeonPink)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("${settings.activePersonaName} is streaming...", color = NeonPink, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = "STOP",
+                            color = Color(0xFFEF4444),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { onStopGeneration() }
+                        )
+                    }
+                    if (streamingText.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(streamingText, color = TextPrimary, fontSize = 12.sp, lineHeight = 17.sp)
+                    }
+                }
+            }
+        } else if (messages.any { it.role == "user" }) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Text(
+                    text = "REGENERATE LAST REPLY",
+                    color = NeonCyan,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { onRegenerateLast() }
+                )
             }
         }
 

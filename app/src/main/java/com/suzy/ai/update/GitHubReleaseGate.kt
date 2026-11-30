@@ -10,7 +10,10 @@ import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
+import java.io.File
+import java.io.FileInputStream
 import java.net.URL
+import java.security.MessageDigest
 
 data class GitHubReleaseInfo(
     val tagName: String,
@@ -94,5 +97,43 @@ object GitHubReleaseGate {
             })
         } catch (_: Exception) {
         }
+    }
+
+
+    fun computeFileSha256(file: File): String {
+        if (!file.exists()) return ""
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileInputStream(file).use { fis ->
+                val buf = ByteArray(8192)
+                var read: Int
+                while (fis.read(buf).also { read = it } != -1) {
+                    digest.update(buf, 0, read)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun verifyApkIntegrity(context: Context, apkFile: File, expectedSha256: String? = null): Result<String> {
+        if (!apkFile.exists() || apkFile.length() < 1024L) {
+            return Result.failure(IllegalStateException("APK file is missing or incomplete"))
+        }
+        val actualSha = computeFileSha256(apkFile)
+        if (!expectedSha256.isNullOrBlank() && !actualSha.equals(expectedSha256.trim(), ignoreCase = true)) {
+            return Result.failure(IllegalStateException("SHA-256 checksum mismatch! Expected $expectedSha256"))
+        }
+        val pkgInfo = try {
+            context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+        } catch (_: Exception) { null }
+        if (pkgInfo == null) {
+            return Result.failure(IllegalStateException("Unable to parse APK package archive"))
+        }
+        if (pkgInfo.packageName != context.packageName) {
+            return Result.failure(IllegalStateException("Package ID mismatch: ${pkgInfo.packageName} != ${context.packageName}"))
+        }
+        return Result.success("Verified ${pkgInfo.packageName} (v${pkgInfo.versionName}) • SHA-256: ${actualSha.take(12)}...")
     }
 }

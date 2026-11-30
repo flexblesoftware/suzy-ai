@@ -168,6 +168,7 @@ fun HubAndModulesScreen(
     onToggleFinanceSettled: (String) -> Unit,
     onToggleHabit: (String) -> Unit,
     onAddHabit: (String) -> Unit,
+    onAddMemory: (String, String) -> Unit = { _, _ -> },
     onAddNote: (String, String, String) -> Unit,
     onToggleNote: (String) -> Unit,
     onAddRule: (String, String, String, String) -> Unit,
@@ -354,6 +355,30 @@ fun HubAndModulesScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("COPY BACKUP JSON TO CLIPBOARD", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+
+                            Button(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    val clip = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                                    if (clip.isBlank()) {
+                                        backupStatus = "Clipboard is empty — copy a Suzy backup JSON first."
+                                    } else {
+                                        DataBackupManager.parseBackupJson(clip).fold(
+                                            onSuccess = { parsed ->
+                                                parsed.memories.forEach { (c, m) -> onAddMemory(c, m) }
+                                                parsed.tasks.forEach { t -> onAddTask(t) }
+                                                parsed.notes.forEach { (k, t, b) -> onAddNote(k, t, b) }
+                                                backupStatus = "Restored ${parsed.memories.size} memories, ${parsed.tasks.size} tasks & ${parsed.notes.size} notes!"
+                                            },
+                                            onFailure = {
+                                                backupStatus = "Invalid backup JSON: ${it.message}"
+                                            }
+                                        )
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonPurple),
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("RESTORE BACKUP FROM CLIPBOARD JSON", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
 
                             if (backupStatus.isNotBlank()) {
                                 Text(backupStatus, color = NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
