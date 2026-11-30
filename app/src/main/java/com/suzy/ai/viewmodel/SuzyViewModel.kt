@@ -16,6 +16,7 @@ import com.suzy.ai.audio.ExternalMicCoexistenceGuard
 import com.suzy.ai.brain.JarvisMacroEngine
 import com.suzy.ai.brain.AgentStepTrace
 import com.suzy.ai.brain.OmniCommandRouter
+import com.suzy.ai.brain.PendingConfirmationRequest
 import com.suzy.ai.brain.SuzyAgentEngine
 import com.suzy.ai.network.WebSearchClient
 import com.suzy.ai.util.LocationHelper
@@ -94,6 +95,8 @@ data class SuzyUiState(
     val isChatSending: Boolean = false,
     val streamingChatText: String = "",
     val lastAgentTrace: List<AgentStepTrace> = emptyList(),
+    val pendingConfirmation: PendingConfirmationRequest? = null,
+    val isAgentWorkflowActive: Boolean = false,
     val pendingNavigationRoute: String? = null,
     val isExternalMicYielded: Boolean = false,
     val externalMicReason: String = ""
@@ -233,6 +236,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     private var countdownJob: Job? = null
     private var speechCommandJob: Job? = null
     private var chatRequestJob: Job? = null
+    private var agentWorkflowJob: Job? = null
     private var sessionStartMillis: Long = 0L
     private val sessionTurnLines = mutableListOf<String>()
     private val userSpeechBuffer = StringBuilder()
@@ -361,7 +365,51 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         _uiState.update { it.copy(pendingNavigationRoute = null) }
     }
 
-    fun executeOmniCommand(rawCommand: String, speakResponse: Boolean = true): String {
+    fun approvePendingConfirmation() {
+        val pending = _uiState.value.pendingConfirmation ?: return
+        _uiState.update { it.copy(pendingConfirmation = null) }
+        executeOmniCommand(pending.rawCommandToExecute, speakResponse = true, bypassConfirmation = true)
+    }
+
+    fun dismissPendingConfirmation() {
+        val pending = _uiState.value.pendingConfirmation ?: return
+        _uiState.update {
+            it.copy(
+                pendingConfirmation = null,
+                toolFeedback = "Cancelled: ${pending.title}"
+            )
+        }
+    }
+
+    fun cancelActiveAgentWorkflow() {
+        agentWorkflowJob?.cancel()
+        agentWorkflowJob = null
+        _uiState.update {
+            it.copy(
+                isAgentWorkflowActive = false,
+                toolFeedback = "Agent workflow cancelled by user"
+            )
+        }
+    }
+
+    fun executeOmniCommand(
+        rawCommand: String,
+        speakResponse: Boolean = true,
+        bypassConfirmation: Boolean = false
+    ): String {
+        val trimmedLower = rawCommand.trim().lowercase(Locale.US)
+        val existingPending = _uiState.value.pendingConfirmation
+        if (existingPending != null && !bypassConfirmation) {
+            if (trimmedLower in setOf("confirm", "haan", "yes", "approve", "ok", "haan confirm karo", "confirm karo", "delete karo")) {
+                approvePendingConfirmation()
+                return "Confirmed: ${existingPending.title}"
+            }
+            if (trimmedLower in setOf("cancel", "nahi", "no", "stop", "cancel karo", "mat karo")) {
+                dismissPendingConfirmation()
+                return "Cancelled: ${existingPending.title}"
+            }
+        }
+
         val (macroTitle, steps) = JarvisMacroEngine.expandToExecutableSteps(rawCommand, rules.value)
         if (steps.isEmpty()) return ""
 
@@ -373,7 +421,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             steps.first()
         }
 
-        viewModelScope.launch {
+        agentWorkflowJob?.cancel()
+        agentWorkflowJob = viewModelScope.launch {
+            _uiState.update { it.copy(isAgentWorkflowActive = steps.size > 1) }
             var workingSettings = settings.value
             var settingsModified = false
             var triggerBrief = false
@@ -383,7 +433,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             steps.forEachIndexed { idx, step ->
                 if (steps.size > 1) {
                     _uiState.update {
-                        it.copy(toolFeedback = "Step ${idx + 1}/${steps.size}: $step")
+                        it.copy(toolFeedback = "Agent Step ${idx + 1}/${steps.size}: $step")
                     }
                 }
 
@@ -392,7 +442,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                     rawInput = step,
                     currentSettings = workingSettings,
                     isOwnerVerified = !workingSettings.ownerModeStrict || workingSettings.ownerVoiceEnrolled,
-                    tools = suzyTools
+                    tools = suzyTools,
+                    bypassConfirmation = bypassConfirmation
                 )
 
                 if (outcome.handled) {
@@ -445,6 +496,29 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
                     outcome.navigateToRoute?.let { navRoute = it }
 
+                    outcome.pendingConfirmation?.let { req ->
+                        _uiState.update {
+                            it.copy(
+                                pendingConfirmation = req,
+                                toolFeedback = outcome.summary,
+                                isAgentWorkflowActive = false
+                            )
+                        }
+                        if (speakResponse) {
+                            speakTextInGeminiVoice(req.description)
+                        }
+                        return@launch
+                    }
+
+                    outcome.installAndOpenAppName?.let { targetApp ->
+                        _uiState.update { it.copy(isAgentWorkflowActive = true) }
+                        val installResult = suzyTools.installWaitAndOpenApp(targetApp) { progressMsg ->
+                            _uiState.update { it.copy(toolFeedback = progressMsg) }
+                        }
+                        completedSummaries.removeLastOrNull()
+                        completedSummaries.add(installResult)
+                    }
+
                     // Give Android Quick Settings / Accessibility breathing room between UI toggles
                     if (idx < steps.lastIndex && JarvisMacroEngine.requiresAccessibilityCooldown(step)) {
                         delay(1650L)
@@ -464,6 +538,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 prefix + completedSummaries.joinToString(" • ")
             }
 
+            _uiState.update { it.copy(isAgentWorkflowActive = false) }
             if (finalSummary.isNotBlank()) {
                 _uiState.update {
                     it.copy(
@@ -532,6 +607,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 systemInstruction = enriched.systemPrompt,
                 history = chatMessages.value,
                 userMessage = promptWithObservations,
+                imageBase64 = imageBase64,
                 onToken = { tok ->
                     _uiState.update { cur -> cur.copy(streamingChatText = cur.streamingChatText + tok) }
                 }
@@ -827,7 +903,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         promptBuilder.append("\n- Owner Name: ${base.ownerName} (Title: ${base.ownerNickname})")
         promptBuilder.append("\n- Preferred Conversation Language: ${base.conversationLanguage}. Always reply naturally in this language unless the user switches.")
         promptBuilder.append("\n- Current Persona: ${base.activePersonaName} | Voice: ${base.voiceName} | ORB Style: ${base.orbStyle} | Theme: ${base.uiThemeSkin}")
-        promptBuilder.append("\n- Bond XP: ${base.bondXp} | Streak: ${base.streakDays} days | Trust Score: ${base.trustScore}/100 | Narazgi/Anger Level: ${base.angerLevel}%")
+        promptBuilder.append("\n- Bond XP: ${base.bondXp} | Streak: ${base.streakDays} days | Trust Score: ${base.trustScore}/100 | Narazgi/Anger Level: ${base.angerLevel}% | Roast Style: ${base.roastIntensity} | Jealousy: ${base.jealousyLevel}")
         if (base.angerLevel >= 40) {
             promptBuilder.append("\n- [ATTITUDE ALERT]: Tum abhi user se ${base.angerLevel}% naraz ho. Chhote, teekhe jawab do jab tak user sorry bol kar mana na le (kabhi gaali mat dena).")
         }

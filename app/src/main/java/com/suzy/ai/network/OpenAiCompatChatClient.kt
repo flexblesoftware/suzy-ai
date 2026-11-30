@@ -133,6 +133,7 @@ object OpenAiCompatChatClient {
         systemInstruction: String,
         history: List<ChatMessageItem>,
         userMessage: String,
+        imageBase64: String? = null,
         onToken: (String) -> Unit = {}
     ): Result<String> = withContext(Dispatchers.IO) {
         val (baseUrl, apiKey, modelId) = resolveProviderEndpoint(settings)
@@ -160,10 +161,27 @@ object OpenAiCompatChatClient {
                     put("content", msg.text)
                 })
             }
-            messages.put(JSONObject().apply {
-                put("role", "user")
-                put("content", userMessage)
-            })
+            if (!imageBase64.isNullOrBlank()) {
+                val contentParts = JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("type", "text")
+                        put("text", userMessage)
+                    })
+                    put(JSONObject().apply {
+                        put("type", "image_url")
+                        put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$imageBase64"))
+                    })
+                }
+                messages.put(JSONObject().apply {
+                    put("role", "user")
+                    put("content", contentParts)
+                })
+            } else {
+                messages.put(JSONObject().apply {
+                    put("role", "user")
+                    put("content", userMessage)
+                })
+            }
 
             val payload = JSONObject().apply {
                 put("model", modelId)

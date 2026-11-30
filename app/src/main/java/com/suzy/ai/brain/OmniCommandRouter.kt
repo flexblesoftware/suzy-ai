@@ -9,6 +9,14 @@ import com.suzy.ai.data.SuzySettings
 import com.suzy.ai.tools.SuzyTools
 import java.util.Locale
 
+data class PendingConfirmationRequest(
+    val id: String,
+    val title: String,
+    val description: String,
+    val rawCommandToExecute: String,
+    val riskLevel: String = "HIGH"
+)
+
 data class CommandExecutionOutcome(
     val handled: Boolean,
     val summary: String,
@@ -23,7 +31,9 @@ data class CommandExecutionOutcome(
     val toggleTorch: Boolean? = null,
     val triggerBossBriefing: Boolean = false,
     val triggerStealthLock: Boolean = false,
-    val securityBlockedReason: String? = null
+    val securityBlockedReason: String? = null,
+    val installAndOpenAppName: String? = null,
+    val pendingConfirmation: PendingConfirmationRequest? = null
 )
 
 object OmniCommandRouter {
@@ -36,19 +46,145 @@ object OmniCommandRouter {
         "sorry", "maaf", "galti ho gayi", "maan jao", "please maaf", "forgive"
     )
 
+    private val hindiReplacements = listOf(
+        "मीशो" to "meesho",
+        "व्हाट्सएप" to "whatsapp",
+        "व्हाट्सऐप" to "whatsapp",
+        "इंस्टाग्राम" to "instagram",
+        "फेसबुक" to "facebook",
+        "टेलीग्राम" to "telegram",
+        "यूट्यूब" to "youtube",
+        "फ्लिपकार्ट" to "flipkart",
+        "अमेज़न" to "amazon",
+        "अमेजन" to "amazon",
+        "फोनपे" to "phonepe",
+        "पेटीएम" to "paytm",
+        "स्पॉटिफाई" to "spotify",
+        "क्रोम" to "chrome",
+        "कैमरा" to "camera",
+        "प्ले स्टोर" to "play store",
+        "प्लेस्टोर" to "play store",
+        "डाउनलोड होने के बाद" to "after download",
+        "इंस्टॉल होने के बाद" to "after install",
+        "डाउनलोड" to "download",
+        "इंस्टॉल" to "install",
+        "अनइंस्टॉल" to "uninstall",
+        "डिलीट" to "delete",
+        "ओपन करो" to "open karo",
+        "ओपन" to "open",
+        "खोलो" to "kholo",
+        "बंद करो" to "off karo",
+        "चालू करो" to "on karo",
+        "ऑन करो" to "on karo",
+        "ऑफ करो" to "off karo",
+        "उसे" to "it",
+        "उसको" to "it",
+        "फ्लैशलाइट" to "flashlight",
+        "टॉर्च" to "torch",
+        "वाईफाई" to "wifi",
+        "मोबाइल डेटा" to "mobile data",
+        "डेटा" to "mobile data",
+        "हॉटस्पॉट" to "hotspot",
+        "ब्लूटूथ" to "bluetooth",
+        "स्क्रीनशॉट" to "screenshot",
+        "लॉक स्क्रीन" to "lock screen",
+        "ब्राइटनेस" to "brightness",
+        "वॉल्यूम" to "volume",
+        "टाइमर" to "timer",
+        "ऐप" to "app",
+        "और" to "aur",
+        "फिर" to "then",
+        "उसके बाद" to "then"
+    )
+
+    fun normalizeHindiAndHinglish(raw: String): String {
+        var out = raw.trim()
+        for ((hi, en) in hindiReplacements) {
+            out = out.replace(hi, " $en ")
+        }
+        return out.replace(Regex("\\s+"), " ").trim()
+    }
+
+    /**
+     * Pre-processes a multi-step command sequence:
+     * 1. Normalizes Hindi/Devanagari & Hinglish tokens.
+     * 2. Resolves pronouns ("it", "use", "usko", "that app") across consecutive steps.
+     * 3. Combines "install <app>" + "after download open it" into a single atomic
+     *    "install_and_open:<app>" step so the Agent actually waits for installation before opening!
+     */
+    fun prepareSmartAgentPipeline(rawSteps: List<String>): List<String> {
+        val normalized = rawSteps.map { normalizeHindiAndHinglish(it) }.filter { it.isNotBlank() }
+        val resolved = mutableListOf<String>()
+        var lastTargetApp: String? = null
+
+        for (step in normalized) {
+            val l = step.lowercase(Locale.US)
+            val extractedApp = extractAppEntity(step)
+            if (extractedApp != null && !isPronounToken(extractedApp) && !extractedApp.equals("play store", true)) {
+                lastTargetApp = extractedApp
+            }
+
+            // Replace pronoun references with lastTargetApp
+            var currentStep = step
+            if (lastTargetApp != null && containsAppPronoun(l)) {
+                currentStep = currentStep
+                    .replace(Regex("\\b(it|use|usko|that app|woh app|this app)\\b", RegexOption.IGNORE_CASE), lastTargetApp)
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+            }
+
+            // Check if previous step was installing <lastTargetApp> and current step says open <lastTargetApp>
+            if (resolved.isNotEmpty() && lastTargetApp != null) {
+                val prevLower = resolved.last().lowercase(Locale.US)
+                val currLower = currentStep.lowercase(Locale.US)
+                val prevIsInstall = (prevLower.contains("download") || prevLower.contains("install")) &&
+                    prevLower.contains(lastTargetApp.lowercase(Locale.US))
+                val currIsOpen = (currLower.contains("open") || currLower.contains("kholo") || currLower.contains("chalao")) &&
+                    currLower.contains(lastTargetApp.lowercase(Locale.US))
+                if (prevIsInstall && currIsOpen) {
+                    resolved[resolved.lastIndex] = "install_and_open:$lastTargetApp"
+                    continue
+                }
+            }
+
+            resolved.add(currentStep)
+        }
+        return resolved
+    }
+
+    private fun isPronounToken(token: String): Boolean {
+        val t = token.trim().lowercase(Locale.US)
+        return t in setOf("it", "use", "usko", "that", "this", "woh", "app")
+    }
+
+    private fun containsAppPronoun(lower: String): Boolean {
+        return Regex("\\b(it|use|usko|that app|woh app|this app)\\b").containsMatchIn(lower)
+    }
+
+    private fun extractAppEntity(step: String): String? {
+        val cleaned = step
+            .replace(Regex("(?i)\\b(suji|suzy|vikram|play store se|playstore se|play store|playstore|after download|after install|download hone ke baad|install hone ke baad|app|download karo|download kar|download|install karo|install kar|install|uninstall karo|uninstall kar|uninstall|delete karo|delete kar|delete|open karo|open kar|open|kholo|khol do|chalao|karo|kar do|please|confirm|confirmed)\\b"), " ")
+            .replace(Regex("[।,.!?]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return if (cleaned.length >= 2) cleaned else null
+    }
+
     fun processCommandChain(
         context: Context,
         rawInput: String,
         currentSettings: SuzySettings,
         isOwnerVerified: Boolean,
-        tools: SuzyTools = SuzyTools(context)
+        tools: SuzyTools = SuzyTools(context),
+        bypassConfirmation: Boolean = false
     ): CommandExecutionOutcome {
-        val text = rawInput.trim()
+        val text = normalizeHindiAndHinglish(rawInput)
         if (text.isBlank()) return CommandExecutionOutcome(false, "")
 
-        val segments = text.split(Regex("\\s+(?:aur|and|then)\\s+|,", RegexOption.IGNORE_CASE))
+        val rawSegments = text.split(Regex("\\s+(?:aur|and|then)\\s+|[,।]", RegexOption.IGNORE_CASE))
             .map { it.trim() }
             .filter { it.isNotBlank() }
+        val segments = prepareSmartAgentPipeline(rawSegments)
 
         var workingSettings = currentSettings
         var settingsChanged = false
@@ -63,6 +199,8 @@ object OmniCommandRouter {
         var bossBrief = false
         var stealthLock = false
         var blockedReason: String? = null
+        var installAndOpenApp: String? = null
+        var pendingConfirm: PendingConfirmationRequest? = null
         val summaries = mutableListOf<String>()
 
         for (seg in segments) {
@@ -71,7 +209,8 @@ object OmniCommandRouter {
                 segment = seg,
                 settings = workingSettings,
                 isOwnerVerified = isOwnerVerified,
-                tools = tools
+                tools = tools,
+                bypassConfirmation = bypassConfirmation
             )
             if (single.handled) {
                 summaries.add(single.summary)
@@ -87,6 +226,8 @@ object OmniCommandRouter {
                 single.saveParkingText?.let { parkingSpot = it }
                 single.startTimerMinutes?.let { timerMins = it }
                 single.toggleTorch?.let { torchState = it }
+                single.installAndOpenAppName?.let { installAndOpenApp = it }
+                single.pendingConfirmation?.let { pendingConfirm = it }
                 if (single.triggerBossBriefing) bossBrief = true
                 if (single.triggerStealthLock) stealthLock = true
                 single.securityBlockedReason?.let { blockedReason = it }
@@ -107,7 +248,9 @@ object OmniCommandRouter {
             toggleTorch = torchState,
             triggerBossBriefing = bossBrief,
             triggerStealthLock = stealthLock,
-            securityBlockedReason = blockedReason
+            securityBlockedReason = blockedReason,
+            installAndOpenAppName = installAndOpenApp,
+            pendingConfirmation = pendingConfirm
         )
     }
 
@@ -116,9 +259,21 @@ object OmniCommandRouter {
         segment: String,
         settings: SuzySettings,
         isOwnerVerified: Boolean,
-        tools: SuzyTools
+        tools: SuzyTools,
+        bypassConfirmation: Boolean
     ): CommandExecutionOutcome {
-        val lower = segment.lowercase(Locale.US)
+        val norm = normalizeHindiAndHinglish(segment)
+        val lower = norm.lowercase(Locale.US)
+
+        // Special atomic combined pipeline: install_and_open:<app>
+        if (lower.startsWith("install_and_open:")) {
+            val targetApp = norm.substringAfter(":").trim()
+            return CommandExecutionOutcome(
+                handled = true,
+                summary = "Agent Install & Auto-Open Pipeline started for $targetApp",
+                installAndOpenAppName = targetApp
+            )
+        }
 
         fun checkOwnerPermission(actionName: String): CommandExecutionOutcome? {
             if (!settings.ownerModeStrict) return null
@@ -145,7 +300,7 @@ object OmniCommandRouter {
             )
         }
 
-        // 2. Real Flashlight / Torch Control (Direct CameraManager)
+        // 2. Real Flashlight / Torch Control
         if (lower.contains("flashlight") || lower.contains("torch") || lower.contains("flash light")) {
             val turnOff = lower.contains("off") || lower.contains("band") || lower.contains("bujha")
             val turnOn = !turnOff
@@ -206,7 +361,7 @@ object OmniCommandRouter {
             return CommandExecutionOutcome(true, tools.performAccessibilityAction("scroll_up"))
         }
         if (lower.startsWith("click ") || lower.contains("par click")) {
-            val target = segment.replace(Regex("(?i)suzy|vikram|par click karo|par click|click"), "").trim()
+            val target = norm.replace(Regex("(?i)suji|suzy|vikram|par click karo|par click|click"), "").trim()
             if (target.isNotBlank()) {
                 return CommandExecutionOutcome(true, tools.performAccessibilityAction("click_text", target))
             }
@@ -241,7 +396,7 @@ object OmniCommandRouter {
             return CommandExecutionOutcome(true, "Phone Vibrate/Silent mode par set ho gaya")
         }
 
-        // 7. Emotional Attitude / Anger & Apology Engine (145-150)
+        // 7. Emotional Attitude / Anger & Apology Engine
         if (apologyKeywords.any { lower.contains(it) } && settings.angerLevel > 0) {
             val nextAnger = (settings.angerLevel - 45).coerceAtLeast(0)
             val nextTrust = (settings.trustScore + 3).coerceAtMost(100)
@@ -270,7 +425,7 @@ object OmniCommandRouter {
             )
         }
 
-        // 8. Persona Switching (including South Hero Vikram + all 8 Female Personas)
+        // 8. Persona Switching
         for (p in SuzyCatalog.personas) {
             val pName = p.name.lowercase(Locale.US)
             if ((lower.contains(pName) && (lower.contains("lagao") || lower.contains("switch") || lower.contains("persona") || lower.contains("ban") || lower.contains("hero"))) ||
@@ -289,7 +444,7 @@ object OmniCommandRouter {
             }
         }
 
-        // 9. 3D ORB Style & Color Morphing (109-112)
+        // 9. 3D ORB Style & Color Morphing
         if (lower.contains("arc reactor")) {
             return CommandExecutionOutcome(true, "ORB morphed to Arc Reactor", updatedSettings = settings.copy(orbStyle = "arc_reactor"))
         }
@@ -309,7 +464,7 @@ object OmniCommandRouter {
             return CommandExecutionOutcome(true, "ORB morphed to Plasma Sphere", updatedSettings = settings.copy(orbStyle = "plasma"))
         }
 
-        // 10. Live UI Design & Layout Morphing (121-125)
+        // 10. Live UI Design & Layout Morphing
         if (lower.contains("zen mode")) {
             val enableZen = !lower.contains("band") && !lower.contains("off")
             return CommandExecutionOutcome(
@@ -325,7 +480,7 @@ object OmniCommandRouter {
             return CommandExecutionOutcome(true, "Cyberpunk Neon UI skin applied", updatedSettings = settings.copy(uiThemeSkin = "cyberpunk"))
         }
 
-        // 11. Boss Briefing, Timer, Memory, Finance, Navigation
+        // 11. Boss Briefing, Timer, Memory, Finance, YouTube
         if (lower.contains("boss briefing") || lower.contains("daily briefing") || lower.contains("status report")) {
             return CommandExecutionOutcome(true, "Running Owner Boss Briefing", triggerBossBriefing = true)
         }
@@ -334,7 +489,7 @@ object OmniCommandRouter {
             return CommandExecutionOutcome(true, "Started ${mins}m Focus Timer", startTimerMinutes = mins)
         }
         if (lower.contains("yaad rakh") || lower.contains("remember that") || lower.contains("save memory")) {
-            val fact = segment.replace(Regex("(?i)suzy|vikram|yaad rakhna|yaad rakho|remember that|save memory"), "").trim()
+            val fact = norm.replace(Regex("(?i)suji|suzy|vikram|yaad rakhna|yaad rakho|remember that|save memory"), "").trim()
             if (fact.isNotBlank()) {
                 return CommandExecutionOutcome(true, "Saved to Memory Vault: $fact", addMemoryPair = "Auto-Learned" to fact)
             }
@@ -343,11 +498,11 @@ object OmniCommandRouter {
             val amt = Regex("\\d+").find(lower)?.value?.toDoubleOrNull() ?: 0.0
             if (amt > 0.0) {
                 val kind = if (lower.contains("udhaar")) "UDHAAR_LENA" else "EXPENSE"
-                return CommandExecutionOutcome(true, "Logged ₹${amt.toInt()} in $kind", addFinanceEntry = Triple(kind, segment, amt))
+                return CommandExecutionOutcome(true, "Logged ₹${amt.toInt()} in $kind", addFinanceEntry = Triple(kind, norm, amt))
             }
         }
         if (lower.contains("youtube")) {
-            val query = segment.replace(Regex("(?i)suzy|vikram|youtube par|youtube|chalao|play|open|kholo"), "").trim()
+            val query = norm.replace(Regex("(?i)suji|suzy|vikram|youtube par|youtube|chalao|play|open|kholo"), "").trim()
             val intent = if (query.isBlank()) {
                 Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com"))
             } else {
@@ -357,30 +512,52 @@ object OmniCommandRouter {
             return CommandExecutionOutcome(true, if (query.isBlank()) "Opened YouTube" else "YouTube search: $query")
         }
 
-
-        // 11b. Real Play Store App Download / Install, Uninstall / Delete, Camera & Open Any Installed App
-        if (lower.contains("download") || lower.contains("install") || lower.contains("play store")) {
-            val appName = segment
-                .replace(Regex("(?i)suzy|vikram|play store se|playstore se|play store|playstore|app|download karo|download kar|download|install karo|install kar|install|karo|kar do|please"), "")
-                .trim()
-            if (appName.isNotBlank()) {
-                return CommandExecutionOutcome(true, tools.installAppFromPlayStore(appName))
-            }
-        }
-        if (lower.contains("uninstall") || (lower.contains("delete") && (lower.contains("app") || !lower.contains("memory")))) {
+        // 11b. App Install / Download, Uninstall / Delete (with Command Confirmation Gate), Camera & Open App
+        if (lower.contains("uninstall") || (lower.contains("delete") && !lower.contains("memory") && !lower.contains("note"))) {
             checkOwnerPermission("Uninstall App")?.let { return it }
-            val appName = segment
-                .replace(Regex("(?i)suzy|vikram|app|uninstall karo|uninstall kar|uninstall|delete karo|delete kar|delete|hatao|remove karo|remove|karo|kar do|please"), "")
-                .trim()
+            val appName = extractAppEntity(norm).orEmpty()
             if (appName.isNotBlank()) {
+                val explicitConfirmed = bypassConfirmation || lower.contains("confirm") || lower.contains("force")
+                if (settings.requireCommandConfirmation && !explicitConfirmed) {
+                    return CommandExecutionOutcome(
+                        handled = true,
+                        summary = "Confirmation required to uninstall '$appName' (Say/tap 'Confirm' or 'Cancel')",
+                        pendingConfirmation = PendingConfirmationRequest(
+                            id = "uninstall_${appName.lowercase(Locale.US)}",
+                            title = "Confirm App Uninstall: $appName",
+                            description = "Are you sure you want to uninstall '$appName'? Say 'Confirm' or tap Approve below.",
+                            rawCommandToExecute = "confirm uninstall $appName",
+                            riskLevel = "HIGH"
+                        )
+                    )
+                }
                 return CommandExecutionOutcome(true, tools.uninstallAppByName(appName))
             }
         }
+
+        if (lower.contains("download") || lower.contains("install")) {
+            val appName = extractAppEntity(norm).orEmpty()
+            if (appName.isNotBlank()) {
+                if (lower.contains("after download") || lower.contains("after install") || lower.contains("and open")) {
+                    return CommandExecutionOutcome(
+                        handled = true,
+                        summary = "Agent Install & Auto-Open Pipeline started for $appName",
+                        installAndOpenAppName = appName
+                    )
+                }
+                return CommandExecutionOutcome(true, tools.installAppFromPlayStore(appName))
+            }
+        }
+
+        if (lower.contains("play store") && (lower.contains("kholo") || lower.contains("open"))) {
+            return CommandExecutionOutcome(true, tools.openPlayStoreHome())
+        }
+
         if (lower.contains("camera kholo") || lower.contains("open camera") || lower.contains("camera open")) {
             return CommandExecutionOutcome(true, tools.openCamera())
         }
 
-        // 12. Voice Screen Navigator (including Permission Manager & Accessibility Studio)
+        // 12. Voice Screen Navigator & Installed App Launcher
         val routeMap = listOf(
             "permission" to "settings_permissions",
             "accessibility" to "settings_accessibility",
@@ -441,9 +618,7 @@ object OmniCommandRouter {
                     return CommandExecutionOutcome(true, "Navigated to $key", navigateToRoute = route)
                 }
             }
-            val appTarget = segment
-                .replace(Regex("(?i)suzy|vikram|app|kholo|khol do|open karo|open kar|open|chalao|dikhao|please"), "")
-                .trim()
+            val appTarget = extractAppEntity(norm).orEmpty()
             if (appTarget.isNotBlank() && appTarget.length >= 2) {
                 return CommandExecutionOutcome(true, tools.openAppByName(appTarget))
             }

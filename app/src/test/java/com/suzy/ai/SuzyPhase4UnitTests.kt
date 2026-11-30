@@ -1,6 +1,7 @@
 package com.suzy.ai
 
 import com.suzy.ai.brain.JarvisMacroEngine
+import com.suzy.ai.brain.OmniCommandRouter
 import com.suzy.ai.data.DataBackupManager
 import com.suzy.ai.data.SuzySettings
 import com.suzy.ai.tools.ToolRegistry
@@ -21,6 +22,13 @@ class SuzyPhase4UnitTests {
     }
 
     @Test
+    fun testHindiMultiStepInstallAndOpenPipeline() {
+        val steps = JarvisMacroEngine.splitNaturalChain("suji Play Store खोलो, मीशो ऐप डाउनलोड करो, डाउनलोड होने के बाद उसे ओपन करो")
+        assertTrue(steps.any { it.contains("play store", ignoreCase = true) })
+        assertTrue(steps.any { it.equals("install_and_open:meesho", ignoreCase = true) })
+    }
+
+    @Test
     fun testJarvisBuiltInProtocolExpansion() {
         val (title, steps) = JarvisMacroEngine.expandToExecutableSteps("good morning suzy", emptyList())
         assertEquals("Morning Jarvis Protocol", title)
@@ -31,6 +39,8 @@ class SuzyPhase4UnitTests {
     fun testToolRegistryIntegrity() {
         assertTrue(ToolRegistry.allTools.isNotEmpty())
         assertTrue(ToolRegistry.allTools.any { it.name == "control_flashlight" })
+        assertTrue(ToolRegistry.allTools.any { it.name == "web_search" })
+        assertTrue(ToolRegistry.allTools.any { it.name == "get_current_location" })
         assertTrue(ToolRegistry.allTools.any { it.name == "control_app" && it.requiresConfirmation })
     }
 
@@ -39,6 +49,7 @@ class SuzyPhase4UnitTests {
         val dummySettings = SuzySettings(
             apiKey = "SECRET_GEMINI_KEY_123",
             groqApiKey = "SECRET_GROQ_KEY_456",
+            webSearchApiKey = "SECRET_SEARCH_789",
             ownerPin = "9999",
             ownerPassphrase = "topsecret"
         )
@@ -51,6 +62,7 @@ class SuzyPhase4UnitTests {
         )
         assertFalse(json.contains("SECRET_GEMINI_KEY_123"))
         assertFalse(json.contains("SECRET_GROQ_KEY_456"))
+        assertFalse(json.contains("SECRET_SEARCH_789"))
         assertFalse(json.contains("9999"))
         assertFalse(json.contains("topsecret"))
     }

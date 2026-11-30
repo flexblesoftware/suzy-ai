@@ -131,6 +131,11 @@ fun SettingsScreen(
     var webSearchEnabled by remember(current) { mutableStateOf(current.webSearchEnabled) }
     var webSearchProvider by remember(current) { mutableStateOf(current.webSearchProvider) }
     var webSearchApiKey by remember(current) { mutableStateOf(current.webSearchApiKey) }
+    var requireCommandConfirmation by remember(current) { mutableStateOf(current.requireCommandConfirmation) }
+    var announcerRepeatCount by remember(current) { mutableIntStateOf(current.announcerRepeatCount) }
+    var activeAudioProfile by remember(current) { mutableStateOf(current.activeAudioProfile) }
+    var orbPrimaryHex by remember(current) { mutableStateOf(current.orbPrimaryHex) }
+    var orbSecondaryHex by remember(current) { mutableStateOf(current.orbSecondaryHex) }
     var webTestStatus by remember { mutableStateOf("") }
     var releaseCheckMsg by remember { mutableStateOf("") }
     var conversationLang by remember(current) { mutableStateOf(current.conversationLanguage) }
@@ -201,6 +206,11 @@ fun SettingsScreen(
                 webSearchEnabled = webSearchEnabled,
                 webSearchProvider = webSearchProvider,
                 webSearchApiKey = webSearchApiKey,
+                requireCommandConfirmation = requireCommandConfirmation,
+                announcerRepeatCount = announcerRepeatCount,
+                activeAudioProfile = activeAudioProfile,
+                orbPrimaryHex = orbPrimaryHex,
+                orbSecondaryHex = orbSecondaryHex,
                 conversationLanguage = conversationLang,
                 voiceName = voiceName,
                 activePersonaName = cleanName,
@@ -250,18 +260,18 @@ fun SettingsScreen(
         StudioCategory(11, "2. Gemini Live Voice Studio", "Dedicated Gemini-Only Live Voice Keys & Strict Model Selector", Icons.Rounded.GraphicEq, NeonCyan, isNew = true),
         StudioCategory(16, "3. Live Web Search & Research Studio", "DuckDuckGo (Free), Tavily & Serper BYOK + Test Connection", Icons.Rounded.AutoAwesome, NeonCyan, isNew = true),
         StudioCategory(12, "4. GitHub Updates & Mandatory Gate", "Configurable Owner/Repo & Mandatory Stable Release Gate", Icons.Rounded.Backup, Color(0xFF34D399), isNew = true),
-        StudioCategory(13, "4. Tool Registry & Keystore Vault", "Registered Android Tools, Risk Levels & AES-256 Keystore Status", Icons.Rounded.Security, Color(0xFFF59E0B), isNew = true),
-        StudioCategory(14, "5. Conversation Language Studio", "Searchable Language Picker (Default: Hinglish hi-en)", Icons.Rounded.RecordVoiceOver, NeonCyan, isNew = true),
-        StudioCategory(15, "6. Usage & System Health Studio", "Active Provider Health, Hardware RAM Mode & Diagnostics", Icons.Rounded.BugReport, Color(0xFF34D399), isNew = true),
-        StudioCategory(2, "7. Voice & Audio Pipeline Tuning", "12 Female + 4 Male Hero Voices, Ear Sensor, Boost", Icons.Rounded.RecordVoiceOver, NeonPink),
-        StudioCategory(3, "8. Persona & Behavior Studio", "Suzy, Vikram South Hero, Zara, Tara & Custom Note", Icons.Rounded.Face, NeonPurple),
-        StudioCategory(4, "9. ORB, Theme & HUD Customizer", "6 ORB Shaders, 6 UI Skins, Zen Mode & Corners", Icons.Rounded.Palette, Color(0xFFF59E0B)),
-        StudioCategory(5, "10. Wake-Word & Sensors Lab", "Custom Wake Phrase, Shake-to-Call & Flip-to-Mute", Icons.Rounded.Hearing, Color(0xFF34D399)),
-        StudioCategory(6, "11. Call & Notification Alerts Studio", "Gemini Call Voice, OTP Shield & Lock-Screen Guard", Icons.Rounded.NotificationsActive, NeonCyan),
-        StudioCategory(7, "12. Owner Mode & System Permissions", "Owner Passphrase/PIN, Media/Call Shields, WRITE_SETTINGS", Icons.Rounded.Security, Color(0xFFEF4444)),
-        StudioCategory(8, "13. Smart Triggers & About", "Charger/Battery Rules, Thermal Alert, Version Info", Icons.Rounded.BugReport, NeonPurple),
-        StudioCategory(9, "14. All-In-One Permission Manager", "Complete 15-Permission Auditor, DND, Write Settings & Fix-All", Icons.Rounded.Security, Color(0xFF34D399)),
-        StudioCategory(10, "15. Accessibility & Hardware Test Deck", "Mobile Data, Hotspot, Wi-Fi, Lock Screen & Screenshot", Icons.Rounded.AutoAwesome, NeonCyan)
+        StudioCategory(13, "5. Tool Registry & Keystore Vault", "Registered Android Tools, Risk Levels & AES-256 Keystore Status", Icons.Rounded.Security, Color(0xFFF59E0B), isNew = true),
+        StudioCategory(14, "6. Conversation Language Studio", "Searchable Language Picker (Default: Hinglish hi-en)", Icons.Rounded.RecordVoiceOver, NeonCyan, isNew = true),
+        StudioCategory(15, "7. Usage & System Health Studio", "Active Provider Health, Hardware RAM Mode & Diagnostics", Icons.Rounded.BugReport, Color(0xFF34D399), isNew = true),
+        StudioCategory(2, "8. Voice & Audio Pipeline Tuning", "12 Female + 4 Male Hero Voices, Audio Profiles & Boost", Icons.Rounded.RecordVoiceOver, NeonPink),
+        StudioCategory(3, "9. Persona & Behavior Studio", "Suzy, Vikram South Hero, Zara, Tara & Custom Note", Icons.Rounded.Face, NeonPurple),
+        StudioCategory(4, "10. ORB, Theme & HUD Customizer", "6 ORB Shaders, ORB Colors, 6 UI Skins & Low-Effects", Icons.Rounded.Palette, Color(0xFFF59E0B)),
+        StudioCategory(5, "11. Wake-Word & Sensors Lab", "Custom Wake Phrase, Shake-to-Call & Flip-to-Mute", Icons.Rounded.Hearing, Color(0xFF34D399)),
+        StudioCategory(6, "12. Call & Notification Alerts Studio", "Gemini Call Voice, Repeat Count, OTP & Lock Guard", Icons.Rounded.NotificationsActive, NeonCyan),
+        StudioCategory(7, "13. Owner Mode & Command Confirmations", "Command Confirmation Gate, PIN Lock, Media/Call Shields", Icons.Rounded.Security, Color(0xFFEF4444)),
+        StudioCategory(8, "14. Smart Triggers & About", "Charger/Battery Rules, Thermal Alert, Version Info", Icons.Rounded.BugReport, NeonPurple),
+        StudioCategory(9, "15. All-In-One Permission Manager", "Complete 15-Permission Auditor, DND, Write Settings & Fix-All", Icons.Rounded.Security, Color(0xFF34D399)),
+        StudioCategory(10, "16. Accessibility & Hardware Test Deck", "Mobile Data, Hotspot, Wi-Fi, Lock Screen & Screenshot", Icons.Rounded.AutoAwesome, NeonCyan)
     )
 
     val modelPresets = listOf(
@@ -286,7 +296,7 @@ fun SettingsScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (activeSection == 0) "SETTINGS STUDIO (15 DEDICATED MODULES)" else studios.first { it.id == activeSection }.title,
+                        text = if (activeSection == 0) "SETTINGS STUDIO (16 DEDICATED MODULES)" else studios.first { it.id == activeSection }.title,
                         color = TextPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
@@ -674,6 +684,7 @@ fun SettingsScreen(
                                 Text("Gemini Live Key: ${if (apiKey.isBlank()) "Not configured" else SecureKeyStore.redactSecret(apiKey)}", color = TextSecondary, fontSize = 11.sp)
                                 Text("Groq Key: ${if (groqApiKey.isBlank()) "Not configured" else SecureKeyStore.redactSecret(groqApiKey)}", color = TextSecondary, fontSize = 11.sp)
                                 Text("OpenRouter Key: ${if (openRouterApiKey.isBlank()) "Not configured" else SecureKeyStore.redactSecret(openRouterApiKey)}", color = TextSecondary, fontSize = 11.sp)
+                                Text("Web Search (${webSearchProvider.uppercase()}): ${if (webSearchApiKey.isBlank()) "Free / No Key" else SecureKeyStore.redactSecret(webSearchApiKey)}", color = TextSecondary, fontSize = 11.sp)
 
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text("REGISTERED TOOL REGISTRY (${ToolRegistry.allTools.size} TOOLS)", color = Color(0xFFF59E0B), fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -804,6 +815,16 @@ fun SettingsScreen(
                                     }
                                     Switch(checked = bargeIn, onCheckedChange = { bargeIn = it })
                                 }
+                                Text("Audio Profile Preset", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    listOf("Normal" to 0, "Outdoor Boost" to 900, "Max Clarity" to 1400).forEach { (prof, dbVal) ->
+                                        FilterChip(
+                                            selected = activeAudioProfile == prof,
+                                            onClick = { activeAudioProfile = prof; loudnessBoost = dbVal },
+                                            label = { Text(prof, fontSize = 11.sp) }
+                                        )
+                                    }
+                                }
                                 Text("Audio Loudness Booster: +${loudnessBoost / 100} dB", color = NeonCyan, fontSize = 12.sp)
                                 Slider(value = loudnessBoost.toFloat(), onValueChange = { loudnessBoost = it.toInt() }, valueRange = 0f..1500f)
                             }
@@ -843,6 +864,16 @@ fun SettingsScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                                     SuzyCatalog.orbStyles.forEach { st ->
                                         FilterChip(selected = orbStyle == st.id, onClick = { orbStyle = st.id }, label = { Text(st.label, fontSize = 11.sp) })
+                                    }
+                                }
+                                Text("ORB Core Color Accent", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    SuzyCatalog.accentPresets.forEach { preset ->
+                                        FilterChip(
+                                            selected = orbPrimaryHex == preset.hex,
+                                            onClick = { orbPrimaryHex = preset.hex },
+                                            label = { Text(preset.label, fontSize = 10.sp) }
+                                        )
                                     }
                                 }
                                 Text("UI Design Theme Skin", color = NeonPink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -918,6 +949,11 @@ fun SettingsScreen(
                                     Switch(checked = announceCallerName, onCheckedChange = { announceCallerName = it })
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(1, 2, 3).forEach { rep ->
+                                        FilterChip(selected = announcerRepeatCount == rep, onClick = { announcerRepeatCount = rep }, label = { Text("${rep}x Repeat", fontSize = 11.sp) })
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf("Girlfriend", "Bestie", "Jarvis").forEach { st ->
                                         FilterChip(selected = announcerStyle == st, onClick = { announcerStyle = st }, label = { Text(st, fontSize = 11.sp) })
                                     }
@@ -958,6 +994,13 @@ fun SettingsScreen(
                                         Text("Require Master PIN whenever Suzy AI opens", color = TextSecondary, fontSize = 11.sp)
                                     }
                                     Switch(checked = appLockEnabled, onCheckedChange = { appLockEnabled = it })
+                                }
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Require Confirmation for App Uninstall / High-Risk Commands  [NEW]", color = NeonCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("Ask confirmation before uninstalling apps via voice or chat command", color = TextSecondary, fontSize = 11.sp)
+                                    }
+                                    Switch(checked = requireCommandConfirmation, onCheckedChange = { requireCommandConfirmation = it })
                                 }
                                 Text("Strict Owner-Only Command Lock", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                         Text("Sensitive commands sirf Owner Passphrase/PIN se chalenge", color = TextSecondary, fontSize = 11.sp)

@@ -761,12 +761,27 @@ fun HubAndModulesScreen(
                     var translateInput by remember { mutableStateOf("") }
                     GlassCard(accentBorder = NeonCyan, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("VISION CAMERA & SCREENSHOT TOOLS", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = { onRunCommand("open camera") },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NeonPink),
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("OPEN CAMERA", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                                Button(
+                                    onClick = { onRunCommand("screenshot lo") },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34D399)),
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("SCREENSHOT", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                            }
+
                             Text("CLIPBOARD & DOCUMENT VOICE READER", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Button(
                                 onClick = {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     clipText = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
                                     if (clipText.isNotBlank()) onSpeakInGeminiVoice(clipText.take(300))
+                                    else Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
                                 modifier = Modifier.fillMaxWidth()
@@ -795,9 +810,33 @@ fun HubAndModulesScreen(
                     var waMsg by remember { mutableStateOf("Main 10 minute mein pahunch raha hoon") }
                     GlassCard(accentBorder = Color(0xFF10B981), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("DIRECT WHATSAPP & SPEED-DIAL", color = Color(0xFF10B981), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("DIRECT CALL, SMS & WHATSAPP LAUNCHER", color = Color(0xFF10B981), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             OutlinedTextField(value = waNumber, onValueChange = { waNumber = it }, label = { Text("Phone Number (with +91)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(value = waMsg, onValueChange = { waMsg = it }, label = { Text("Message") }, modifier = Modifier.fillMaxWidth())
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = {
+                                        if (waNumber.isNotBlank()) {
+                                            try { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${waNumber.trim()}")).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) } catch (_: Exception) {}
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("DIAL CALL", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                                Button(
+                                    onClick = {
+                                        if (waNumber.isNotBlank()) {
+                                            val sms = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${waNumber.trim()}")).apply {
+                                                putExtra("sms_body", waMsg)
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            try { context.startActivity(sms) } catch (_: Exception) {}
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NeonPurple),
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("SEND SMS", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                            }
                             Button(
                                 onClick = {
                                     val cleanNum = waNumber.filter { it.isDigit() }
@@ -823,6 +862,16 @@ fun HubAndModulesScreen(
                             Text("Battery: ${uiState.batteryPercent}% ${if (uiState.isCharging) "(Charging)" else ""}", color = TextPrimary, fontSize = 13.sp)
                             Text("Internal Storage: ${String.format(Locale.US, "%.1f", freeGb)} GB Free / ${String.format(Locale.US, "%.1f", totalGb)} GB", color = TextPrimary, fontSize = 13.sp)
                             Text("Server Ping: ${uiState.pingMs?.let { "${it} ms" } ?: "Tap Test"}", color = NeonCyan, fontSize = 13.sp)
+                            val sm = remember { context.getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager }
+                            val sensorSummary = remember {
+                                val acc = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) != null
+                                val gyro = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE) != null
+                                val mag = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_MAGNETIC_FIELD) != null
+                                val prox = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY) != null
+                                val light = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT) != null
+                                "Sensors: Accel=${if (acc) "OK" else "N/A"} | Gyro=${if (gyro) "OK" else "N/A"} | Compass=${if (mag) "OK" else "N/A"} | Prox=${if (prox) "OK" else "N/A"} | Light=${if (light) "OK" else "N/A"}"
+                            }
+                            Text(sensorSummary, color = Color(0xFF34D399), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = onTestServerPing, colors = ButtonDefaults.buttonColors(containerColor = NeonCyan), modifier = Modifier.weight(1f)) {
                                     Text("PING RADAR", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 11.sp)

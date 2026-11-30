@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suzy.ai.brain.AgentStepTrace
+import com.suzy.ai.brain.PendingConfirmationRequest
 import com.suzy.ai.data.ChatMessageItem
 import com.suzy.ai.data.SuzySettings
 import com.suzy.ai.ui.components.GlassCard
@@ -84,6 +85,11 @@ fun ChatScreen(
     isSending: Boolean,
     streamingText: String = "",
     agentTrace: List<AgentStepTrace> = emptyList(),
+    pendingConfirmation: PendingConfirmationRequest? = null,
+    isAgentWorkflowActive: Boolean = false,
+    onApproveConfirmation: () -> Unit = {},
+    onDismissConfirmation: () -> Unit = {},
+    onCancelAgentWorkflow: () -> Unit = {},
     onStopGeneration: () -> Unit = {},
     onRegenerateLast: () -> Unit = {},
     onSendMessage: (text: String, imageBase64: String?, attachmentLabel: String) -> Unit,
@@ -139,6 +145,8 @@ fun ChatScreen(
     }
 
     val quickPrompts = listOf(
+        "Play Store खोलो, मीशो ऐप डाउनलोड करो, डाउनलोड होने के बाद उसे ओपन करो",
+        "Meesho app uninstall karo",
         "Search the web for latest Android news",
         "Where am I right now?",
         "Battery status batao",
@@ -381,6 +389,59 @@ fun ChatScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        if (pendingConfirmation != null) {
+            GlassCard(
+                shape = RoundedCornerShape(14.dp),
+                accentBorder = Color(0xFFEF4444),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "⚠️ ${pendingConfirmation.title} [${pendingConfirmation.riskLevel} RISK]",
+                        color = Color(0xFFEF4444),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(pendingConfirmation.description, color = TextPrimary, fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        androidx.compose.material3.Button(
+                            onClick = onApproveConfirmation,
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("APPROVE & EXECUTE", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                        androidx.compose.material3.Button(
+                            onClick = onDismissConfirmation,
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFF334155)),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("CANCEL", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        }
+
+        if (isAgentWorkflowActive) {
+            GlassCard(
+                shape = RoundedCornerShape(12.dp),
+                accentBorder = NeonCyan,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("AGENT MULTI-STEP PIPELINE RUNNING...", color = NeonCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "STOP AGENT",
+                        color = Color(0xFFEF4444),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { onCancelAgentWorkflow() }
+                    )
                 }
             }
         }

@@ -14,10 +14,12 @@ import android.os.Build
 import android.provider.Settings
 import com.suzy.ai.service.SuzyAccessibilityService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Locale
 
 data class BatteryTelemetry(
     val percent: Int,
@@ -30,6 +32,36 @@ class SuzyTools(private val context: Context) {
     @Volatile
     var isTorchOn: Boolean = false
         private set
+
+    private val knownAppPackages = mapOf(
+        "meesho" to "com.meesho.supply",
+        "whatsapp" to "com.whatsapp",
+        "whatsapp business" to "com.whatsapp.w4b",
+        "instagram" to "com.instagram.android",
+        "facebook" to "com.facebook.katana",
+        "telegram" to "org.telegram.messenger",
+        "snapchat" to "com.snapchat.android",
+        "youtube" to "com.google.android.youtube",
+        "flipkart" to "com.flipkart.android",
+        "amazon" to "in.amazon.mShop.android.shopping",
+        "phonepe" to "com.phonepe.app",
+        "paytm" to "net.one97.paytm",
+        "google pay" to "com.google.android.apps.nbu.paisa.user",
+        "gpay" to "com.google.android.apps.nbu.paisa.user",
+        "spotify" to "com.spotify.music",
+        "chrome" to "com.android.chrome",
+        "gmail" to "com.google.android.gm",
+        "maps" to "com.google.android.apps.maps",
+        "google maps" to "com.google.android.apps.maps",
+        "zomato" to "com.application.zomato",
+        "swiggy" to "in.swiggy.android",
+        "truecaller" to "com.truecaller",
+        "jiohotstar" to "in.startv.hotstar",
+        "hotstar" to "in.startv.hotstar",
+        "netflix" to "com.netflix.mediaclient",
+        "play store" to "com.android.vending",
+        "google play store" to "com.android.vending"
+    )
 
     fun toggleFlashlight(enable: Boolean): String {
         return try {
@@ -362,18 +394,35 @@ class SuzyTools(private val context: Context) {
         }
     }
 
+    fun resolveKnownPackage(appQuery: String): String? {
+        val clean = appQuery.trim().lowercase(Locale.US)
+        knownAppPackages[clean]?.let { return it }
+        for ((k, pkg) in knownAppPackages) {
+            if (clean.contains(k)) return pkg
+        }
+        return null
+    }
 
-    private fun findInstalledPackageByName(appQuery: String): Pair<String, String>? {
-        val clean = appQuery.trim().lowercase()
+    fun findInstalledPackageByName(appQuery: String): Pair<String, String>? {
+        val clean = appQuery.trim().lowercase(Locale.US)
         if (clean.isBlank()) return null
+        val knownPkg = resolveKnownPackage(clean)
         return try {
             val pm = context.packageManager
+            if (knownPkg != null) {
+                try {
+                    val info = pm.getApplicationInfo(knownPkg, 0)
+                    val label = pm.getApplicationLabel(info)?.toString().orEmpty().ifBlank { appQuery }
+                    return knownPkg to label
+                } catch (_: Exception) {
+                }
+            }
             val apps = pm.getInstalledApplications(0)
             var bestMatch: Pair<String, String>? = null
             for (info in apps) {
                 val label = pm.getApplicationLabel(info)?.toString().orEmpty()
-                val labelLower = label.lowercase()
-                val pkgLower = info.packageName.lowercase()
+                val labelLower = label.lowercase(Locale.US)
+                val pkgLower = info.packageName.lowercase(Locale.US)
                 if (labelLower == clean || pkgLower == clean) {
                     return info.packageName to label
                 }
@@ -387,9 +436,31 @@ class SuzyTools(private val context: Context) {
         }
     }
 
+    fun openPlayStoreHome(): String {
+        return try {
+            val launch = context.packageManager.getLaunchIntentForPackage("com.android.vending")
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(launch)
+                "Google Play Store open kar diya gaya hai"
+            } else {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+                "Play Store web open kar diya gaya hai"
+            }
+        } catch (e: Exception) {
+            "Play Store open error: ${e.message}"
+        }
+    }
+
     fun openAppByName(appName: String): String {
-        val found = findInstalledPackageByName(appName)
-            ?: return "'$appName' phone mein installed nahi mila"
+        val clean = appName.trim()
+        if (clean.equals("play store", true) || clean.equals("google play store", true) || clean.equals("playstore", true)) {
+            return openPlayStoreHome()
+        }
+        val found = findInstalledPackageByName(clean)
+            ?: return "'$clean' phone mein installed nahi mila"
         val (pkg, label) = found
         return try {
             val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
@@ -405,33 +476,87 @@ class SuzyTools(private val context: Context) {
     fun installAppFromPlayStore(appName: String): String {
         val clean = appName.trim()
         if (clean.isBlank()) return "App ka naam batayein"
+        val knownPkg = resolveKnownPackage(clean)
         return try {
-            val marketUri = Uri.parse("market://search?q=${Uri.encode(clean)}&c=apps")
+            val marketUri = if (knownPkg != null) {
+                Uri.parse("market://details?id=$knownPkg")
+            } else {
+                Uri.parse("market://search?q=${Uri.encode(clean)}&c=apps")
+            }
             val intent = Intent(Intent.ACTION_VIEW, marketUri).apply {
+                setPackage("com.android.vending")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             try {
                 context.startActivity(intent)
             } catch (_: Exception) {
-                val webUri = Uri.parse("https://play.google.com/store/search?q=${Uri.encode(clean)}&c=apps")
-                context.startActivity(Intent(Intent.ACTION_VIEW, webUri).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
+                val fallbackUri = Uri.parse("market://search?q=${Uri.encode(clean)}&c=apps")
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, fallbackUri).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                } catch (_: Exception) {
+                    val webUri = Uri.parse("https://play.google.com/store/search?q=${Uri.encode(clean)}&c=apps")
+                    context.startActivity(Intent(Intent.ACTION_VIEW, webUri).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }
             }
             if (SuzyAccessibilityService.isConnected()) {
                 SuzyAccessibilityService.autoClickSequence(
                     keywords = listOf("Install", "Update"),
                     labelForLog = "Play Store Install $clean",
-                    maxAttempts = 6,
-                    intervalMs = 1000L
+                    maxAttempts = 8,
+                    intervalMs = 950L
                 )
                 "Play Store par '$clean' khol kar Install trigger kar diya gaya hai"
             } else {
-                "Play Store par '$clean' khol diya hai (Auto-Install ke liye Accessibility ON karein)"
+                "Play Store par '$clean' khol diya hai (Auto-Install tap ke liye Accessibility Service ON karein)"
             }
         } catch (e: Exception) {
             "Play Store error: ${e.message}"
         }
+    }
+
+    /**
+     * Autonomous Install + Wait + Auto-Open Workflow:
+     * Opens Play Store, triggers Install click, watches PackageManager up to 90s,
+     * and launches the app automatically the moment installation finishes.
+     */
+    suspend fun installWaitAndOpenApp(
+        appName: String,
+        onProgress: (String) -> Unit
+    ): String {
+        val clean = appName.trim()
+        if (clean.isBlank()) return "App ka naam batayein"
+
+        // If already installed, open immediately!
+        val already = findInstalledPackageByName(clean)
+        if (already != null) {
+            onProgress("$clean pehle se installed hai — open kar raha hoon...")
+            return openAppByName(clean)
+        }
+
+        val launchMsg = installAppFromPlayStore(clean)
+        onProgress("$launchMsg — download & install complete hone ka wait kar raha hoon...")
+
+        val maxSeconds = 90
+        for (sec in 1..maxSeconds) {
+            delay(1000L)
+            val installedNow = findInstalledPackageByName(clean)
+            if (installedNow != null) {
+                delay(700L)
+                val openRes = openAppByName(clean)
+                return "$clean download & install complete (${sec}s) -> $openRes"
+            }
+            if (sec % 5 == 0) {
+                onProgress("Agent: Waiting for '$clean' to finish installing (${sec}s/${maxSeconds}s)...")
+                if (SuzyAccessibilityService.isConnected()) {
+                    SuzyAccessibilityService.clickNodeByText("Install")
+                }
+            }
+        }
+        return "Play Store par '$clean' install start ho gaya hai (90s timeout — download complete hone par aap 'Open $clean' bol sakte hain)"
     }
 
     fun uninstallAppByName(appName: String): String {
@@ -448,12 +573,12 @@ class SuzyTools(private val context: Context) {
                 SuzyAccessibilityService.autoClickSequence(
                     keywords = listOf("OK", "Uninstall"),
                     labelForLog = "Uninstall $label",
-                    maxAttempts = 5,
-                    intervalMs = 800L
+                    maxAttempts = 6,
+                    intervalMs = 750L
                 )
-                "'$label' uninstall karne ka command bhej diya gaya hai"
+                "'$label' uninstall karne ka command & confirmation trigger kar diya gaya hai"
             } else {
-                "'$label' ka uninstall prompt khol diya hai (Auto-Confirm ke liye Accessibility ON karein)"
+                "'$label' ka official Android uninstall prompt khol diya hai"
             }
         } catch (e: Exception) {
             "Uninstall error: ${e.message}"

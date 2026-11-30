@@ -116,19 +116,14 @@ object JarvisMacroEngine {
         )
     )
 
-    /**
-     * Expands any user command (single, chained, built-in Jarvis protocol, or custom user macro)
-     * into an ordered list of atomic executable steps.
-     */
     fun expandToExecutableSteps(
         rawCommand: String,
         customRules: List<AutomationRuleItem>
     ): Pair<String?, List<String>> {
-        val clean = rawCommand.trim()
+        val clean = OmniCommandRouter.normalizeHindiAndHinglish(rawCommand)
         if (clean.isBlank()) return null to emptyList()
         val lower = clean.lowercase(Locale.US)
 
-        // 1. Check user's custom saved macros first
         for (rule in customRules) {
             if (!rule.enabled) continue
             val trig = rule.triggerPhrase.trim().lowercase(Locale.US)
@@ -140,22 +135,22 @@ object JarvisMacroEngine {
             }
         }
 
-        // 2. Check built-in Jarvis Protocols
         for (preset in builtInProtocols) {
             if (preset.triggerPhrases.any { lower.contains(it) }) {
                 return preset.title to preset.commandSteps
             }
         }
 
-        // 3. Otherwise split natural Hinglish/English multi-command chain
         return null to splitNaturalChain(clean)
     }
 
     fun splitNaturalChain(input: String): List<String> {
-        return input
-            .split(Regex("\\s+(?:aur|and|then|phir|fir|uske baad|plus)\\s+|[,;+&]", RegexOption.IGNORE_CASE))
+        val norm = OmniCommandRouter.normalizeHindiAndHinglish(input)
+        val rawParts = norm
+            .split(Regex("\\s+(?:aur|and|then|phir|fir|uske baad|plus)\\s+|[,;+&।]", RegexOption.IGNORE_CASE))
             .map { it.trim() }
             .filter { it.isNotBlank() }
+        return OmniCommandRouter.prepareSmartAgentPipeline(rawParts)
     }
 
     fun requiresAccessibilityCooldown(step: String): Boolean {

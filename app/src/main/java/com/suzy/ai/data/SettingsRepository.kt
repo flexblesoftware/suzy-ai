@@ -59,6 +59,7 @@ data class SuzySettings(
     val webSearchEnabled: Boolean = true,
     val webSearchProvider: String = "duckduckgo",
     val webSearchApiKey: String = "",
+    val requireCommandConfirmation: Boolean = true,
     val voiceName: String = "Aoede",
     val activePersonaName: String = "Suzy",
     val activeMoodId: String = "romantic",
@@ -159,6 +160,7 @@ class SettingsRepository(private val context: Context) {
         val WEB_SEARCH_ENABLED = booleanPreferencesKey("web_search_enabled_v8")
         val WEB_SEARCH_PROVIDER = stringPreferencesKey("web_search_provider_v8")
         val WEB_SEARCH_API_KEY = stringPreferencesKey("web_search_api_key_v8")
+        val REQUIRE_CMD_CONFIRM = booleanPreferencesKey("require_cmd_confirm_v10")
         val VOICE_NAME = stringPreferencesKey("voice_name")
         val PERSONA_NAME = stringPreferencesKey("persona_name")
         val ACTIVE_MOOD = stringPreferencesKey("active_mood")
@@ -262,6 +264,7 @@ class SettingsRepository(private val context: Context) {
             webSearchEnabled = prefs[Keys.WEB_SEARCH_ENABLED] ?: true,
             webSearchProvider = prefs[Keys.WEB_SEARCH_PROVIDER] ?: "duckduckgo",
             webSearchApiKey = SecureKeyStore.decrypt(prefs[Keys.WEB_SEARCH_API_KEY] ?: ""),
+            requireCommandConfirmation = prefs[Keys.REQUIRE_CMD_CONFIRM] ?: true,
             voiceName = prefs[Keys.VOICE_NAME] ?: "Aoede",
             activePersonaName = personaName,
             activeMoodId = prefs[Keys.ACTIVE_MOOD] ?: "romantic",
@@ -369,6 +372,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.WEB_SEARCH_ENABLED] = settings.webSearchEnabled
             prefs[Keys.WEB_SEARCH_PROVIDER] = settings.webSearchProvider.trim().ifBlank { "duckduckgo" }
             prefs[Keys.WEB_SEARCH_API_KEY] = SecureKeyStore.encrypt(settings.webSearchApiKey.trim())
+            prefs[Keys.REQUIRE_CMD_CONFIRM] = settings.requireCommandConfirmation
             prefs[Keys.VOICE_NAME] = settings.voiceName.trim()
             prefs[Keys.PERSONA_NAME] = settings.activePersonaName.trim()
             prefs[Keys.ACTIVE_MOOD] = settings.activeMoodId.trim()
