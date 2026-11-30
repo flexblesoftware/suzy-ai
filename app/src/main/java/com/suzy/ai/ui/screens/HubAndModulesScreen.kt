@@ -212,6 +212,8 @@ fun HubAndModulesScreen(
         DedicatedHubModule("mod_tactical", "Jarvis Tactical Radar", "Compass, Wi-Fi, Decibel, Steps, Battery & Storage", "53-57, 70, 102", Icons.Rounded.Explore, Color(0xFF38BDF8)),
         DedicatedHubModule("mod_automation", "Macros, Webhooks & GitHub", "Command Simulator, Termux Webhooks & Build Radar", "19, 23, 36, 61", Icons.Rounded.Terminal, NeonPink),
         DedicatedHubModule("mod_sanctuary", "Sanctuary & Audio Lab", "Night Sleep Mixer, Loudness Boost & Driving HUD", "5, 17, 60", Icons.Rounded.NightlightRound, Color(0xFF818CF8)),
+        DedicatedHubModule("mod_focus", "Focus & Pomodoro Timer", "Live Countdown Clock, Quick Presets & Deep Focus", "NEW", Icons.Rounded.Timer, NeonPink),
+        DedicatedHubModule("mod_commands", "Voice Command Directory", "Searchable Interactive Cheat Sheet — Tap to Run", "NEW", Icons.Rounded.RecordVoiceOver, Color(0xFFF59E0B)),
         DedicatedHubModule("mod_history", "Call Transcripts", "Search, Copy, Share & Manage Live Call Logs", "NEW", Icons.Rounded.History, NeonCyan),
         DedicatedHubModule("mod_sos", "Emergency SOS & Medical", "112 Quick Dial, Torch SOS & Personal Medical ID", "NEW", Icons.Rounded.LocalHospital, Color(0xFFEF4444)),
         DedicatedHubModule("mod_notes", "Quick Notes & Journal", "Memos, Shopping List, Medicine & Daily Journal", "NEW", Icons.Rounded.MarkChatRead, NeonPurple),
@@ -335,6 +337,22 @@ fun HubAndModulesScreen(
             }
 
             when (activeModuleId) {
+                "mod_focus" -> {
+                    FocusTimerScreen(
+                        remainingSec = uiState.timerRemainingSec,
+                        isRunning = uiState.isTimerRunning,
+                        onStartTimer = onStartTimer,
+                        onCancelTimer = onCancelTimer,
+                        onRunCommand = onRunCommand
+                    )
+                }
+
+                "mod_commands" -> {
+                    CommandCheatSheetScreen(
+                        onRunCommand = onRunCommand
+                    )
+                }
+
                 "mod_history" -> {
                     CallHistoryScreen(
                         transcripts = transcripts,
