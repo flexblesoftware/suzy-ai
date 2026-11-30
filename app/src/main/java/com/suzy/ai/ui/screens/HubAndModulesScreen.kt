@@ -112,6 +112,7 @@ import androidx.compose.ui.unit.sp
 import com.suzy.ai.BuildConfig
 import com.suzy.ai.brain.JarvisMacroEngine
 import com.suzy.ai.data.AutomationRuleItem
+import com.suzy.ai.data.FavouriteContactItem
 import com.suzy.ai.data.FinanceEntryItem
 import com.suzy.ai.data.HabitEntryItem
 import com.suzy.ai.data.NoteVaultItem
@@ -149,6 +150,9 @@ fun HubAndModulesScreen(
     settings: SuzySettings,
     chatMessages: List<ChatMessageItem> = emptyList(),
     memories: List<MemoryItem> = emptyList(),
+    favouriteContacts: List<FavouriteContactItem> = emptyList(),
+    onAddFavouriteContact: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onDeleteFavouriteContact: (String) -> Unit = {},
     tasks: List<PlannerTaskItem>,
     financeEntries: List<FinanceEntryItem>,
     habits: List<HabitEntryItem>,
@@ -206,6 +210,7 @@ fun HubAndModulesScreen(
         DedicatedHubModule("mod_tactical", "Jarvis Tactical Radar", "Compass, Wi-Fi, Decibel, Steps, Battery & Storage", "53-57, 70, 102", Icons.Rounded.Explore, Color(0xFF38BDF8)),
         DedicatedHubModule("mod_automation", "Macros, Webhooks & GitHub", "Command Simulator, Termux Webhooks & Build Radar", "19, 23, 36, 61", Icons.Rounded.Terminal, NeonPink),
         DedicatedHubModule("mod_sanctuary", "Sanctuary & Audio Lab", "Night Sleep Mixer, Loudness Boost & Driving HUD", "5, 17, 60", Icons.Rounded.NightlightRound, Color(0xFF818CF8)),
+        DedicatedHubModule("mod_contacts", "Favourite Contacts", "VIP Call, SMS & WhatsApp Shortcuts with Confirm Dialog", "NEW", Icons.Rounded.PhoneInTalk, Color(0xFF10B981)),
         DedicatedHubModule("mod_search", "Universal Local Search", "Search Chats, Memories, Tasks, Notes, Finance & Tools", "NEW", Icons.Rounded.Search, NeonCyan),
         DedicatedHubModule("mod_backup", "Backup & Diagnostics", "Secret-Free JSON Export, Storage & System Health", "NEW", Icons.Rounded.Shield, Color(0xFF34D399)),
         DedicatedHubModule("mod_settings", "13 Settings Studios", "Chat Providers, Gemini Live, Updates, Tools & Permissions", "STUDIO", Icons.Rounded.Settings, NeonPurple)
@@ -325,6 +330,14 @@ fun HubAndModulesScreen(
             }
 
             when (activeModuleId) {
+                "mod_contacts" -> {
+                    FavouriteContactsScreen(
+                        contacts = favouriteContacts,
+                        onAddContact = onAddFavouriteContact,
+                        onDeleteContact = onDeleteFavouriteContact
+                    )
+                }
+
                 "mod_search" -> {
                     UniversalSearchScreen(
                         chatMessages = chatMessages,

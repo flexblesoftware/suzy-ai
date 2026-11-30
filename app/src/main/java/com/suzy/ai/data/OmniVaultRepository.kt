@@ -68,6 +68,14 @@ data class AutomationRuleItem(
     val enabled: Boolean = true
 )
 
+data class FavouriteContactItem(
+    val id: String,
+    val name: String,
+    val relationship: String,
+    val phone: String,
+    val isEmergency: Boolean = false
+)
+
 data class SecurityAuditItem(
     val id: String,
     val timestamp: String,
@@ -89,6 +97,7 @@ class OmniVaultRepository(private val context: Context) {
         val PARKING_JSON = stringPreferencesKey("parking_spot_v4")
         val MEDICAL_JSON = stringPreferencesKey("medical_id_v4")
         val CREDENTIALS_JSON = stringPreferencesKey("encrypted_creds_v4")
+        val FAV_CONTACTS_JSON = stringPreferencesKey("fav_contacts_v6")
     }
 
     private fun nowStr(): String =
@@ -124,6 +133,10 @@ class OmniVaultRepository(private val context: Context) {
 
     val parkingNoteFlow: Flow<String> = context.omniVaultStore.data.map { prefs ->
         prefs[Keys.PARKING_JSON] ?: "Not saved yet — say 'Save parking Basement 1 Pillar A4'"
+    }
+
+    val favouriteContactsFlow: Flow<List<FavouriteContactItem>> = context.omniVaultStore.data.map { prefs ->
+        parseFavContacts(prefs[Keys.FAV_CONTACTS_JSON] ?: defaultFavContactsJson())
     }
 
     val medicalIdFlow: Flow<String> = context.omniVaultStore.data.map { prefs ->
@@ -279,6 +292,28 @@ class OmniVaultRepository(private val context: Context) {
     suspend fun saveParkingSpot(spot: String) {
         context.omniVaultStore.edit { prefs ->
             prefs[Keys.PARKING_JSON] = "$spot (${nowStr()})"
+        }
+    }
+
+    suspend fun addFavouriteContact(name: String, relationship: String, phone: String, isEmergency: Boolean = false) {
+        if (name.isBlank() || phone.isBlank()) return
+        val item = FavouriteContactItem(
+            id = UUID.randomUUID().toString(),
+            name = name.trim(),
+            relationship = relationship.trim().ifBlank { "Friend" },
+            phone = phone.trim(),
+            isEmergency = isEmergency
+        )
+        context.omniVaultStore.edit { prefs ->
+            val current = parseFavContacts(prefs[Keys.FAV_CONTACTS_JSON] ?: defaultFavContactsJson())
+            prefs[Keys.FAV_CONTACTS_JSON] = serializeFavContacts(listOf(item) + current)
+        }
+    }
+
+    suspend fun deleteFavouriteContact(id: String) {
+        context.omniVaultStore.edit { prefs ->
+            val current = parseFavContacts(prefs[Keys.FAV_CONTACTS_JSON] ?: defaultFavContactsJson())
+            prefs[Keys.FAV_CONTACTS_JSON] = serializeFavContacts(current.filterNot { it.id == id })
         }
     }
 
@@ -458,6 +493,40 @@ class OmniVaultRepository(private val context: Context) {
             put(JSONObject().apply {
                 put("id", s.id); put("timestamp", s.timestamp); put("command", s.command)
                 put("status", s.status); put("reason", s.reason)
+            })
+        }
+    }.toString()
+
+
+    private fun defaultFavContactsJson(): String = serializeFavContacts(
+        listOf(
+            FavouriteContactItem("c1", "Emergency Helpline", "Emergency", "112", true)
+        )
+    )
+
+    private fun parseFavContacts(raw: String): List<FavouriteContactItem> = try {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(
+                    FavouriteContactItem(
+                        id = o.optString("id"),
+                        name = o.optString("name"),
+                        relationship = o.optString("relationship", "Friend"),
+                        phone = o.optString("phone"),
+                        isEmergency = o.optBoolean("isEmergency", false)
+                    )
+                )
+            }
+        }
+    } catch (_: Exception) { emptyList() }
+
+    private fun serializeFavContacts(list: List<FavouriteContactItem>): String = JSONArray().apply {
+        list.forEach { c ->
+            put(JSONObject().apply {
+                put("id", c.id); put("name", c.name); put("relationship", c.relationship)
+                put("phone", c.phone); put("isEmergency", c.isEmergency)
             })
         }
     }.toString()

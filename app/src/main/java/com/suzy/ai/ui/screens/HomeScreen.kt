@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import com.suzy.ai.audio.AudioBlockReason
 import com.suzy.ai.data.AutomationRuleItem
 import com.suzy.ai.data.ChatMessageItem
+import com.suzy.ai.data.FavouriteContactItem
 import com.suzy.ai.data.FinanceEntryItem
 import com.suzy.ai.data.HabitEntryItem
 import com.suzy.ai.data.MemoryItem
@@ -133,6 +134,9 @@ fun HomeScreen(
     customPersonas: List<PersonaProfile>,
     transcripts: List<SavedTranscript>,
     chatMessages: List<ChatMessageItem>,
+    favouriteContacts: List<FavouriteContactItem> = emptyList(),
+    onAddFavouriteContact: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onDeleteFavouriteContact: (String) -> Unit = {},
     tasks: List<PlannerTaskItem>,
     financeEntries: List<FinanceEntryItem>,
     habits: List<HabitEntryItem>,
@@ -277,6 +281,52 @@ fun HomeScreen(
 
     GlassBackground {
         Column(modifier = Modifier.fillMaxSize()) {
+            val isCallLive = uiState.state == SuzyState.CONNECTING ||
+                uiState.state == SuzyState.LISTENING ||
+                uiState.state == SuzyState.SPEAKING
+            if (isCallLive && selectedTab != 0) {
+                GlassCard(
+                    shape = RoundedCornerShape(18.dp),
+                    accentBorder = NeonPink,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clickable { selectedTab = 0 }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = NeonPink, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "${settings.activePersonaName} Live • ${formatDuration(uiState.callDurationSec)} (Tap to Return)",
+                                color = TextPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onToggleMute, modifier = Modifier.size(30.dp)) {
+                                Icon(
+                                    imageVector = if (uiState.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                                    contentDescription = "Mute",
+                                    tint = if (uiState.isMuted) Color(0xFFEF4444) else NeonCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            IconButton(onClick = onStopClick, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.Rounded.Stop, contentDescription = "End Call", tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -338,6 +388,9 @@ fun HomeScreen(
                         settings = settings,
                         chatMessages = chatMessages,
                         memories = memories,
+                        favouriteContacts = favouriteContacts,
+                        onAddFavouriteContact = onAddFavouriteContact,
+                        onDeleteFavouriteContact = onDeleteFavouriteContact,
                         tasks = tasks,
                         financeEntries = financeEntries,
                         habits = habits,

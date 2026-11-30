@@ -95,6 +95,7 @@ fun ChatScreen(
     var attachedImageB64 by remember { mutableStateOf<String?>(null) }
     var attachedLabel by remember { mutableStateOf("") }
     var isDictating by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
 
@@ -143,6 +144,26 @@ fun ChatScreen(
         "Aaj ka hisab batao"
     )
 
+    if (showClearConfirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = Color(0xFF101226),
+            title = { Text("Clear Chat History?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = { Text("This will permanently remove all local chat messages.", color = TextSecondary, fontSize = 13.sp) },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = { showClearConfirm = false; onClearChat() },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                ) { Text("CLEAR", color = Color.White, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showClearConfirm = false }) {
+                    Text("CANCEL", color = NeonCyan)
+                }
+            }
+        )
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         // Header Bar
         Row(
@@ -175,7 +196,7 @@ fun ChatScreen(
                 }
                 if (messages.isNotEmpty()) {
                     GlassCard(shape = CircleShape) {
-                        IconButton(onClick = onClearChat, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = { showClearConfirm = true }, modifier = Modifier.size(36.dp)) {
                             Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear Chat", tint = TextSecondary, modifier = Modifier.size(18.dp))
                         }
                     }

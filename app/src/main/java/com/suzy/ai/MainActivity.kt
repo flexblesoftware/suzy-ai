@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
                 val securityLogs by vm.securityLogs.collectAsState()
                 val parkingNote by vm.parkingNote.collectAsState()
                 val medicalId by vm.medicalId.collectAsState()
+                val favouriteContacts by vm.favouriteContacts.collectAsState()
 
                 var showSettings by remember { mutableStateOf(false) }
                 var isAppUnlocked by remember { mutableStateOf(false) }
@@ -168,6 +169,9 @@ class MainActivity : ComponentActivity() {
                         customPersonas = customPersonas,
                         transcripts = transcripts,
                         chatMessages = chatMessages,
+                        favouriteContacts = favouriteContacts,
+                        onAddFavouriteContact = { n, r, p, e -> vm.addFavouriteContact(n, r, p, e) },
+                        onDeleteFavouriteContact = { vm.deleteFavouriteContact(it) },
                         tasks = tasks,
                         financeEntries = financeEntries,
                         habits = habits,

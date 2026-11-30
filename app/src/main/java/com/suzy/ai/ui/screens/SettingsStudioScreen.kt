@@ -128,6 +128,8 @@ fun SettingsScreen(
     var appLockEnabled by remember(current) { mutableStateOf(current.appLockEnabled) }
     var lowEffectsMode by remember(current) { mutableStateOf(current.lowEffectsMode) }
     var releaseCheckMsg by remember { mutableStateOf("") }
+    var conversationLang by remember(current) { mutableStateOf(current.conversationLanguage) }
+    var langSearch by remember { mutableStateOf("") }
 
     var voiceName by remember(current) { mutableStateOf(current.voiceName) }
     var personaName by remember(current) { mutableStateOf(current.activePersonaName) }
@@ -191,6 +193,7 @@ fun SettingsScreen(
                 mandatoryUpdateGateEnabled = mandatoryUpdateGate,
                 appLockEnabled = appLockEnabled,
                 lowEffectsMode = lowEffectsMode,
+                conversationLanguage = conversationLang,
                 voiceName = voiceName,
                 activePersonaName = cleanName,
                 customNote = customNote,
@@ -239,6 +242,7 @@ fun SettingsScreen(
         StudioCategory(11, "2. Gemini Live Voice Studio", "Dedicated Gemini-Only Live Voice Keys & Strict Model Selector", Icons.Rounded.GraphicEq, NeonCyan, isNew = true),
         StudioCategory(12, "3. GitHub Updates & Mandatory Gate", "Configurable Owner/Repo & Mandatory Stable Release Gate", Icons.Rounded.Backup, Color(0xFF34D399), isNew = true),
         StudioCategory(13, "4. Tool Registry & Keystore Vault", "Registered Android Tools, Risk Levels & AES-256 Keystore Status", Icons.Rounded.Security, Color(0xFFF59E0B), isNew = true),
+        StudioCategory(14, "5. Conversation Language Studio", "Searchable Language Picker (Default: Hinglish hi-en)", Icons.Rounded.RecordVoiceOver, NeonCyan, isNew = true),
         StudioCategory(2, "5. Voice & Audio Pipeline Tuning", "12 Female + 4 Male Hero Voices, Ear Sensor, Boost", Icons.Rounded.RecordVoiceOver, NeonPink),
         StudioCategory(3, "6. Persona & Behavior Studio", "Suzy, Vikram South Hero, Zara, Tara & Custom Note", Icons.Rounded.Face, NeonPurple),
         StudioCategory(4, "7. ORB, Theme & HUD Customizer", "6 ORB Shaders, 6 UI Skins, Zen Mode & Corners", Icons.Rounded.Palette, Color(0xFFF59E0B)),
@@ -272,7 +276,7 @@ fun SettingsScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (activeSection == 0) "SETTINGS STUDIO (13 DEDICATED MODULES)" else studios.first { it.id == activeSection }.title,
+                        text = if (activeSection == 0) "SETTINGS STUDIO (14 DEDICATED MODULES)" else studios.first { it.id == activeSection }.title,
                         color = TextPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
@@ -621,6 +625,62 @@ fun SettingsScreen(
                                             }
                                             Text(t.description, color = TextPrimary, fontSize = 11.sp)
                                             Text("Verify: ${t.verificationMethod}", color = TextSecondary, fontSize = 10.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    14 -> {
+                        val languages = listOf(
+                            "Hinglish (hi-en)" to "Default — Natural Hindi + English mix",
+                            "English (en-IN)" to "Clear Indian English",
+                            "Hindi (hi-IN)" to "Pure Hindi conversation",
+                            "Urdu (ur-IN)" to "Polite Urdu & Hindustani",
+                            "Tamil (ta-IN)" to "Natural Tamil conversation",
+                            "Telugu (te-IN)" to "Natural Telugu conversation",
+                            "Marathi (mr-IN)" to "Natural Marathi conversation",
+                            "Bengali (bn-IN)" to "Natural Bengali conversation",
+                            "Gujarati (gu-IN)" to "Natural Gujarati conversation",
+                            "Kannada (kn-IN)" to "Natural Kannada conversation",
+                            "Punjabi (pa-IN)" to "Natural Punjabi conversation"
+                        )
+                        val filteredLangs = languages.filter {
+                            langSearch.isBlank() || it.first.contains(langSearch, true) || it.second.contains(langSearch, true)
+                        }
+                        GlassCard(accentBorder = NeonCyan, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("CONVERSATION LANGUAGE STUDIO", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("App UI stays in clean English. Active conversation language: $conversationLang", color = TextSecondary, fontSize = 11.sp)
+                                OutlinedTextField(
+                                    value = langSearch,
+                                    onValueChange = { langSearch = it },
+                                    label = { Text("Search language...") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                filteredLangs.forEach { (langName, desc) ->
+                                    val selected = conversationLang.equals(langName, true)
+                                    GlassCard(
+                                        shape = RoundedCornerShape(12.dp),
+                                        accentBorder = if (selected) Color(0xFF34D399) else null,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { conversationLang = langName }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column {
+                                                Text(langName, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                                Text(desc, color = TextSecondary, fontSize = 10.sp)
+                                            }
+                                            if (selected) {
+                                                Text("ACTIVE", color = Color(0xFF34D399), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            }
                                         }
                                     }
                                 }

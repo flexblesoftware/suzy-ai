@@ -17,6 +17,7 @@ import com.suzy.ai.brain.JarvisMacroEngine
 import com.suzy.ai.brain.OmniCommandRouter
 import com.suzy.ai.data.AutomationRuleItem
 import com.suzy.ai.data.ChatMessageItem
+import com.suzy.ai.data.FavouriteContactItem
 import com.suzy.ai.data.FinanceEntryItem
 import com.suzy.ai.data.HabitEntryItem
 import com.suzy.ai.data.MemoryItem
@@ -172,6 +173,12 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
         initialValue = ""
+    )
+
+    val favouriteContacts: StateFlow<List<FavouriteContactItem>> = omniRepo.favouriteContactsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = emptyList()
     )
 
     val medicalId: StateFlow<String> = omniRepo.medicalIdFlow.stateIn(
@@ -616,6 +623,14 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         viewModelScope.launch { omniRepo.saveParkingSpot(spot) }
     }
 
+    fun addFavouriteContact(name: String, relation: String, phone: String, isEmergency: Boolean) {
+        viewModelScope.launch { omniRepo.addFavouriteContact(name, relation, phone, isEmergency) }
+    }
+
+    fun deleteFavouriteContact(id: String) {
+        viewModelScope.launch { omniRepo.deleteFavouriteContact(id) }
+    }
+
     fun saveMedicalId(info: String) {
         viewModelScope.launch { omniRepo.saveMedicalId(info) }
     }
@@ -786,6 +801,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         val promptBuilder = StringBuilder(hardcodedBasePrompt.trim())
         promptBuilder.append("\n\n[OWNER & APP SELF-AWARENESS]:")
         promptBuilder.append("\n- Owner Name: ${base.ownerName} (Title: ${base.ownerNickname})")
+        promptBuilder.append("\n- Preferred Conversation Language: ${base.conversationLanguage}. Always reply naturally in this language unless the user switches.")
         promptBuilder.append("\n- Current Persona: ${base.activePersonaName} | Voice: ${base.voiceName} | ORB Style: ${base.orbStyle} | Theme: ${base.uiThemeSkin}")
         promptBuilder.append("\n- Bond XP: ${base.bondXp} | Streak: ${base.streakDays} days | Trust Score: ${base.trustScore}/100 | Narazgi/Anger Level: ${base.angerLevel}%")
         if (base.angerLevel >= 40) {
