@@ -384,6 +384,9 @@ object OmniCommandRouter {
         val routeMap = listOf(
             "permission" to "settings_permissions",
             "accessibility" to "settings_accessibility",
+            "dice" to "mod_dice_coin",
+            "coin" to "mod_dice_coin",
+            "template" to "mod_templates",
             "device info" to "mod_device_info",
             "hardware" to "mod_device_info",
             "stopwatch" to "mod_stopwatch",
