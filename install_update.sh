@@ -1,12 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -e
-echo "[1/5] Removing deprecated GeminiChatClient.kt (if present)..."
+echo "[1/5] Cleaning deprecated files..."
 rm -f app/src/main/java/com/suzy/ai/network/GeminiChatClient.kt
 echo "[2/5] Patching AndroidManifest.xml..."
 python3 patch_manifest_and_push.py
-echo "[3/5] Staging Suzy AI v11.0 Mic Stability & Autonomous Tool-Calling Agent Fix..."
+echo "[3/5] Staging Suzy AI v12.0 Ultra-Pro Agent + 4-Sided Neon Screen Vision..."
 git add -A
-git commit -m "Suzy AI v11.0: Fix Mic ON/OFF Loop & Voiceprint Mismatch + True LLM Function Calling Agent" || true
+git commit -m "Suzy AI v12.0 Ultra-Pro Agent: 4-Sided Neon Screen Vision, Real-Time Screen Analysis, Full CRUD & Action Dock" || true
 echo "[4/5] Pushing to GitHub..."
 git push
 echo "[5/5] Watching GitHub Actions Cloud Build..."

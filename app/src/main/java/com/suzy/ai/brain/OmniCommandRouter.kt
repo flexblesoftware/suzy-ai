@@ -33,7 +33,9 @@ data class CommandExecutionOutcome(
     val triggerStealthLock: Boolean = false,
     val securityBlockedReason: String? = null,
     val installAndOpenAppName: String? = null,
-    val pendingConfirmation: PendingConfirmationRequest? = null
+    val pendingConfirmation: PendingConfirmationRequest? = null,
+    val toggleScreenVision: Boolean? = null,
+    val analyzeScreenNow: Boolean = false
 )
 
 object OmniCommandRouter {
@@ -212,6 +214,8 @@ object OmniCommandRouter {
         var blockedReason: String? = null
         var installAndOpenApp: String? = null
         var pendingConfirm: PendingConfirmationRequest? = null
+        var visionToggle: Boolean? = null
+        var analyzeScreen = false
         val summaries = mutableListOf<String>()
 
         for (seg in segments) {
@@ -239,6 +243,8 @@ object OmniCommandRouter {
                 single.toggleTorch?.let { torchState = it }
                 single.installAndOpenAppName?.let { installAndOpenApp = it }
                 single.pendingConfirmation?.let { pendingConfirm = it }
+                single.toggleScreenVision?.let { visionToggle = it }
+                if (single.analyzeScreenNow) analyzeScreen = true
                 if (single.triggerBossBriefing) bossBrief = true
                 if (single.triggerStealthLock) stealthLock = true
                 single.securityBlockedReason?.let { blockedReason = it }
@@ -261,7 +267,9 @@ object OmniCommandRouter {
             triggerStealthLock = stealthLock,
             securityBlockedReason = blockedReason,
             installAndOpenAppName = installAndOpenApp,
-            pendingConfirmation = pendingConfirm
+            pendingConfirmation = pendingConfirm,
+            toggleScreenVision = visionToggle,
+            analyzeScreenNow = analyzeScreen
         )
     }
 
@@ -296,6 +304,48 @@ object OmniCommandRouter {
                 summary = "Owner Lock: '$actionName' blocked (Passphrase/PIN required)",
                 securityBlockedReason = "Strict Owner Mode blocked '$actionName'"
             )
+        }
+
+        // 0. Live Screen Vision & Neon Edge Glow Commands
+        if (lower.contains("screen vision off") || lower.contains("stop watching screen") || lower.contains("screen dekhna band") || lower.contains("vision off")) {
+            return CommandExecutionOutcome(
+                handled = true,
+                summary = "Screen Vision & Neon Edge Glow OFF",
+                toggleScreenVision = false
+            )
+        }
+        if (lower.contains("watch screen") || lower.contains("watch my screen") || lower.contains("screen dekho") ||
+            lower.contains("meri screen dekho") || lower.contains("analyze screen") || lower.contains("screen analyze") ||
+            lower.contains("screen par kya") || lower.contains("kya likha hai screen") || lower.contains("screen vision on")
+        ) {
+            return CommandExecutionOutcome(
+                handled = true,
+                summary = "Screen Vision & 4-Sided Neon Glow Active — Analyzing Screen...",
+                toggleScreenVision = true,
+                analyzeScreenNow = true
+            )
+        }
+
+        // 0b. Tap / Click Any Visible Element on Screen
+        if (lower.startsWith("click ") || lower.startsWith("tap ") || lower.contains("par click") || lower.contains("par tap")) {
+            val target = norm
+                .replace(Regex("(?i)\b(suji|suzy|vikram|par click karo|par click|par tap karo|par tap|click on|tap on|click|tap|karo|please)\b"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (target.isNotBlank()) {
+                return CommandExecutionOutcome(true, tools.performAccessibilityAction("click_text", target))
+            }
+        }
+
+        // 0c. Global OS Navigation (Home, Back, Recents, Quick Settings)
+        if (lower == "go home" || lower == "home screen" || lower == "home jao") {
+            return CommandExecutionOutcome(true, tools.performAccessibilityAction("home"))
+        }
+        if (lower == "go back" || lower == "back karo" || lower == "peeche jao") {
+            return CommandExecutionOutcome(true, tools.performAccessibilityAction("back"))
+        }
+        if (lower == "recent apps" || lower == "recents" || lower == "recent kholo") {
+            return CommandExecutionOutcome(true, tools.performAccessibilityAction("recent"))
         }
 
         // 1. Stealth Panic Lockdown

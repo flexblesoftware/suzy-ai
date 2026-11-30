@@ -145,6 +145,7 @@ fun ChatScreen(
     }
 
     val quickPrompts = listOf(
+        "Screen dekho aur batao kya dikh raha hai",
         "Play Store खोलो, मीशो ऐप डाउनलोड करो, डाउनलोड होने के बाद उसे ओपन करो",
         "Meesho app uninstall karo",
         "Search the web for latest Android news",

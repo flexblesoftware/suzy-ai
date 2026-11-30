@@ -370,6 +370,37 @@ class GeminiLiveClient(
                 put("description", "Get the user's current foreground GPS/network location and address if permitted.")
             })
 
+            // 12. Live Screen Vision & Analyzer
+            put(JSONObject().apply {
+                put("name", "watch_screen")
+                put("description", "Activate 4-sided neon screen vision and immediately inspect/analyze everything currently visible on the user's phone screen.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("enable_continuous", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "true to keep watching the screen with neon edge border, false to stop continuous watching after reading once")
+                        })
+                    })
+                })
+            })
+
+            // 13. Tap On-Screen Button/Text
+            put(JSONObject().apply {
+                put("name", "tap_on_screen")
+                put("description", "Tap or click any visible button, link, or label currently shown on the phone screen.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("target_text", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Exact visible text or button label to tap")
+                        })
+                    })
+                    put("required", JSONArray().put("target_text"))
+                })
+            })
+
             // 8. Battery Status
             put(JSONObject().apply {
                 put("name", "get_battery_status")
@@ -459,6 +490,20 @@ class GeminiLiveClient(
             }
         } catch (_: Exception) {
         }
+    }
+
+    fun sendImageFrame(jpegBase64: String) {
+        val ws = webSocket ?: return
+        if (!setupCompleted || jpegBase64.isBlank()) return
+        val msg = JSONObject().apply {
+            put("realtimeInput", JSONObject().apply {
+                put("mediaChunks", JSONArray().put(JSONObject().apply {
+                    put("mimeType", "image/jpeg")
+                    put("data", jpegBase64)
+                }))
+            })
+        }
+        ws.send(msg.toString())
     }
 
     fun sendPcmAudio(pcmBytes: ByteArray) {

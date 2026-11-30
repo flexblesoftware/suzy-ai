@@ -1,12 +1,10 @@
 import os
 import re
-import subprocess
 
 manifest_path = "app/src/main/AndroidManifest.xml"
 if os.path.exists(manifest_path):
     xml = open(manifest_path, "r", encoding="utf-8").read()
 
-    # Ensure tools namespace exists
     if 'xmlns:tools=' not in xml:
         xml = xml.replace('<manifest ', '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
 
@@ -46,13 +44,21 @@ if os.path.exists(manifest_path):
     if "SuzyAccessibilityService" not in xml:
         xml = xml.replace('</application>', f'{acc_service_block}    </application>', 1)
 
-    open(manifest_path, "w", encoding="utf-8").write(xml)
-    print("AndroidManifest.xml patched with Accessibility Service & Special Permissions!")
+    vision_service_block = '''
+        <service
+            android:name=".service.ScreenVisionOverlayService"
+            android:exported="false" />
+'''
+    if "ScreenVisionOverlayService" not in xml:
+        xml = xml.replace('</application>', f'{vision_service_block}    </application>', 1)
 
-# Remove any stale legacy duplicate files if present
+    open(manifest_path, "w", encoding="utf-8").write(xml)
+    print("AndroidManifest.xml patched with Accessibility Service, ScreenVisionOverlayService & Permissions!")
+
 for stale in [
     "app/src/main/java/com/suzy/ai/data/SuzyPersonas.kt",
     "app/src/main/java/com/suzy/ai/ui/screens/SettingsScreen.kt",
+    "app/src/main/java/com/suzy/ai/network/GeminiChatClient.kt",
 ]:
     if os.path.exists(stale):
         os.remove(stale)

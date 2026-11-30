@@ -42,6 +42,9 @@ import com.suzy.ai.service.AnnouncedEventRecord
 import com.suzy.ai.service.AnnouncerStateBridge
 import com.suzy.ai.service.CallAnnouncerService
 import com.suzy.ai.service.CallServiceBridge
+import com.suzy.ai.service.ScreenVisionBridge
+import com.suzy.ai.service.ScreenVisionOverlayService
+import com.suzy.ai.service.SuzyAccessibilityService
 import com.suzy.ai.tools.SuzyTools
 import com.suzy.ai.util.AppPermissionsStatus
 import com.suzy.ai.util.PermissionHelper
@@ -97,6 +100,8 @@ data class SuzyUiState(
     val lastAgentTrace: List<AgentStepTrace> = emptyList(),
     val pendingConfirmation: PendingConfirmationRequest? = null,
     val isAgentWorkflowActive: Boolean = false,
+    val isScreenVisionActive: Boolean = false,
+    val latestScreenSummary: String = "",
     val pendingNavigationRoute: String? = null,
     val isExternalMicYielded: Boolean = false,
     val externalMicReason: String = ""
@@ -237,6 +242,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     private var speechCommandJob: Job? = null
     private var chatRequestJob: Job? = null
     private var agentWorkflowJob: Job? = null
+    private var liveScreenVisionJob: Job? = null
     private var sessionStartMillis: Long = 0L
     private val sessionTurnLines = mutableListOf<String>()
     private val userSpeechBuffer = StringBuilder()
@@ -365,6 +371,76 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         _uiState.update { it.copy(pendingNavigationRoute = null) }
     }
 
+    fun toggleScreenVision(enable: Boolean? = null) {
+        val target = enable ?: !_uiState.value.isScreenVisionActive
+        _uiState.update { it.copy(isScreenVisionActive = target) }
+        if (target) {
+            ScreenVisionOverlayService.startOverlay(appContext)
+            val dump = SuzyAccessibilityService.dumpVisibleScreenContext()
+            _uiState.update {
+                it.copy(
+                    latestScreenSummary = dump,
+                    toolFeedback = "Screen Vision ON • 4-Sided Neon Glow Active"
+                )
+            }
+            if (isSessionActive()) {
+                startLiveCallScreenVisionLoop()
+            }
+        } else {
+            liveScreenVisionJob?.cancel()
+            liveScreenVisionJob = null
+            ScreenVisionOverlayService.stopOverlay(appContext)
+            _uiState.update { it.copy(toolFeedback = "Screen Vision OFF") }
+        }
+    }
+
+    fun analyzeCurrentScreenNow(askInChat: Boolean = true) {
+        toggleScreenVision(true)
+        viewModelScope.launch {
+            val screenDump = SuzyAccessibilityService.dumpVisibleScreenContext()
+            val jpegB64 = SuzyAccessibilityService.captureScreenJpegBase64()
+            _uiState.update { it.copy(latestScreenSummary = screenDump) }
+            if (isSessionActive()) {
+                if (!jpegB64.isNullOrBlank()) {
+                    liveClient?.sendImageFrame(jpegB64)
+                }
+                liveClient?.sendReactionPrompt(
+                    "User ne abhi apni screen dekhne ko kaha hai. Screen par yeh elements dikh rahe hain:\n$screenDump\nTurant screen ko analyze karke clear aur helpful jawab do!"
+                )
+            } else if (askInChat) {
+                sendChatMessage(
+                    text = "Analyze my current screen right now:\n$screenDump",
+                    imageBase64 = jpegB64,
+                    attachmentLabel = if (jpegB64 != null) "Live Screen Capture + UI Tree" else "Live Screen UI Context"
+                )
+            }
+        }
+    }
+
+    private fun startLiveCallScreenVisionLoop() {
+        liveScreenVisionJob?.cancel()
+        liveScreenVisionJob = viewModelScope.launch {
+            var lastHash = 0
+            while (isActive && _uiState.value.isScreenVisionActive && isSessionActive()) {
+                val dump = SuzyAccessibilityService.dumpVisibleScreenContext()
+                _uiState.update { it.copy(latestScreenSummary = dump) }
+                val jpegB64 = SuzyAccessibilityService.captureScreenJpegBase64()
+                if (!jpegB64.isNullOrBlank()) {
+                    liveClient?.sendImageFrame(jpegB64)
+                } else {
+                    val h = dump.hashCode()
+                    if (h != lastHash && dump.isNotBlank()) {
+                        lastHash = h
+                        liveClient?.sendReactionPrompt(
+                            "[LIVE SCREEN CONTEXT UPDATE — Do not reply until user asks, just keep this screen view in mind]:\n$dump"
+                        )
+                    }
+                }
+                delay(2800L)
+            }
+        }
+    }
+
     fun approvePendingConfirmation() {
         val pending = _uiState.value.pendingConfirmation ?: return
         _uiState.update { it.copy(pendingConfirmation = null) }
@@ -488,6 +564,19 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
                     if (outcome.triggerStealthLock && isSessionActive()) {
                         stopSessionInternal("Stealth Panic Lock Active")
+                    }
+
+                    outcome.toggleScreenVision?.let { vEnable ->
+                        toggleScreenVision(vEnable)
+                    }
+
+                    if (outcome.analyzeScreenNow) {
+                        val dump = SuzyAccessibilityService.dumpVisibleScreenContext()
+                        _uiState.update { it.copy(latestScreenSummary = dump) }
+                        if (isSessionActive()) {
+                            val jpeg = SuzyAccessibilityService.captureScreenJpegBase64()
+                            if (!jpeg.isNullOrBlank()) liveClient?.sendImageFrame(jpeg)
+                        }
                     }
 
                     if (outcome.triggerBossBriefing) {
@@ -622,9 +711,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 )
             } else {
                 val fallback = if (traceSummary.isNotBlank()) {
-                    "Executed: $traceSummary\n\n(Note: ${agentOutcome.errorMessage ?: "No text reply"})"
+                    "Done ${currentSet.ownerNickname}! Executed: $traceSummary"
                 } else {
-                    "Chat provider error: ${agentOutcome.errorMessage ?: "Unknown error"}"
+                    "Chat provider setup needed: ${agentOutcome.errorMessage ?: "Please add your Groq or OpenRouter key in Settings > 1. Chat AI Providers Studio."}"
                 }
                 omniRepo.appendChatMessage(
                     role = "model",
@@ -962,6 +1051,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 AnnouncerStateBridge.isLiveCallSessionActive = true
                 CallAnnouncerService.stopGuard(appContext)
                 startCallTimer()
+                if (_uiState.value.isScreenVisionActive) {
+                    startLiveCallScreenVisionLoop()
+                }
                 audioEngine.isMuted = false
                 audioEngine.setSpeakerphone(_uiState.value.isSpeakerOn)
                 audioEngine.playUiChime(true)
@@ -1039,18 +1131,6 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             onUserSpeechOutput = { spokenChunk ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
                 userSpeechBuffer.append(spokenChunk)
-                speechCommandJob?.cancel()
-                speechCommandJob = viewModelScope.launch {
-                    delay(650L)
-                    if (gen != sessionGeneration) return@launch
-                    val fullSpoken = userSpeechBuffer.toString().trim()
-                    if (fullSpoken.length >= 4 && !fullSpoken.equals(lastExecutedVoiceUtterance, ignoreCase = true)) {
-                        lastExecutedVoiceUtterance = fullSpoken
-                        userSpeechBuffer.clear()
-                        executeOmniCommand(fullSpoken, speakResponse = false)
-                        refreshDeviceTelemetry()
-                    }
-                }
             },
             onToolCall = { callId: String, name: String, args: JSONObject ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
@@ -1070,6 +1150,28 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                         _uiState.update { it.copy(toolFeedback = "Web Search complete") }
                         if (gen == sessionGeneration) liveClient?.sendToolResponse(callId, name, toolOut)
                     }
+                    return@GeminiLiveClient
+                }
+                if (name.equals("watch_screen", ignoreCase = true) || name.equals("analyze_screen", ignoreCase = true)) {
+                    val keepWatching = args.optBoolean("enable_continuous", true)
+                    viewModelScope.launch {
+                        toggleScreenVision(keepWatching)
+                        val dump = SuzyAccessibilityService.dumpVisibleScreenContext()
+                        val jpeg = SuzyAccessibilityService.captureScreenJpegBase64()
+                        if (!jpeg.isNullOrBlank() && gen == sessionGeneration) {
+                            liveClient?.sendImageFrame(jpeg)
+                        }
+                        if (gen == sessionGeneration) {
+                            liveClient?.sendToolResponse(callId, name, "Screen Vision Active.\n$dump")
+                        }
+                    }
+                    return@GeminiLiveClient
+                }
+                if (name.equals("tap_on_screen", ignoreCase = true)) {
+                    val target = args.optString("target_text").trim()
+                    val res = suzyTools.performAccessibilityAction("click_text", target)
+                    _uiState.update { it.copy(toolFeedback = res) }
+                    liveClient?.sendToolResponse(callId, name, res)
                     return@GeminiLiveClient
                 }
                 if (name.equals("get_current_location", ignoreCase = true)) {
@@ -1137,7 +1239,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 AnnouncerStateBridge.isLiveCallSessionActive = false
                 audioEngine.releaseAll()
                 persistCurrentTranscriptIfAny()
-                stopCallTimer()
+                liveScreenVisionJob?.cancel()
+        liveScreenVisionJob = null
+        stopCallTimer()
                 CallServiceBridge.stopService(appContext)
                 CallAnnouncerService.syncWakeWordState(appContext)
                 _uiState.update {
@@ -1150,7 +1254,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 AnnouncerStateBridge.isLiveCallSessionActive = false
                 audioEngine.releaseAll()
                 persistCurrentTranscriptIfAny()
-                stopCallTimer()
+                liveScreenVisionJob?.cancel()
+        liveScreenVisionJob = null
+        stopCallTimer()
                 CallServiceBridge.stopService(appContext)
                 CallAnnouncerService.syncWakeWordState(appContext)
                 _uiState.update { cur ->
@@ -1237,6 +1343,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         liveClient = null
         audioEngine.releaseAll()
         persistCurrentTranscriptIfAny()
+        liveScreenVisionJob?.cancel()
+        liveScreenVisionJob = null
         stopCallTimer()
         CallServiceBridge.stopService(appContext)
         CallAnnouncerService.syncWakeWordState(appContext)
@@ -1401,8 +1509,32 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         }
     }
 
+    fun updateMemory(id: String, category: String, content: String) {
+        viewModelScope.launch { repo.updateMemory(id, category, content) }
+    }
+
+    fun clearAllMemories() {
+        viewModelScope.launch { repo.clearAllMemories() }
+    }
+
     fun deleteMemory(id: String) {
         viewModelScope.launch { repo.deleteMemory(id) }
+    }
+
+    fun deleteFinanceEntry(id: String) {
+        viewModelScope.launch { omniRepo.deleteFinanceEntry(id) }
+    }
+
+    fun deleteAutomationRule(id: String) {
+        viewModelScope.launch { omniRepo.deleteAutomationRule(id) }
+    }
+
+    fun toggleAutomationRule(id: String) {
+        viewModelScope.launch { omniRepo.toggleAutomationRule(id) }
+    }
+
+    fun deletePlannerTask(id: String) {
+        viewModelScope.launch { omniRepo.deleteTask(id) }
     }
 
     fun togglePinMemory(id: String) {

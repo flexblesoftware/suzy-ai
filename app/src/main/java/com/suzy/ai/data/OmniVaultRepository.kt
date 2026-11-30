@@ -219,6 +219,13 @@ class OmniVaultRepository(private val context: Context) {
         }
     }
 
+    suspend fun deleteFinanceEntry(id: String) {
+        context.omniVaultStore.edit { prefs ->
+            val current = parseFinance(prefs[Keys.FINANCE_JSON] ?: defaultFinanceJson())
+            prefs[Keys.FINANCE_JSON] = serializeFinance(current.filterNot { it.id == id })
+        }
+    }
+
     suspend fun toggleFinanceSettled(id: String) {
         context.omniVaultStore.edit { prefs ->
             val current = parseFinance(prefs[Keys.FINANCE_JSON] ?: defaultFinanceJson())
@@ -270,6 +277,22 @@ class OmniVaultRepository(private val context: Context) {
         context.omniVaultStore.edit { prefs ->
             val current = parseNotes(prefs[Keys.NOTES_JSON] ?: defaultNotesJson())
             prefs[Keys.NOTES_JSON] = serializeNotes(current.filterNot { it.id == id })
+        }
+    }
+
+    suspend fun deleteAutomationRule(id: String) {
+        context.omniVaultStore.edit { prefs ->
+            val current = parseRules(prefs[Keys.RULES_JSON] ?: defaultRulesJson())
+            prefs[Keys.RULES_JSON] = serializeRules(current.filterNot { it.id == id })
+        }
+    }
+
+    suspend fun toggleAutomationRule(id: String) {
+        context.omniVaultStore.edit { prefs ->
+            val current = parseRules(prefs[Keys.RULES_JSON] ?: defaultRulesJson())
+            prefs[Keys.RULES_JSON] = serializeRules(current.map {
+                if (it.id == id) it.copy(enabled = !it.enabled) else it
+            })
         }
     }
 

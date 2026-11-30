@@ -34,6 +34,11 @@ import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Screenshot
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -157,6 +162,8 @@ fun HomeScreen(
     onDeleteCustomPersona: (String) -> Unit,
     onSelectVoice: (String) -> Unit,
     onAddMemory: (String, String) -> Unit,
+    onUpdateMemory: (String, String, String) -> Unit = { _, _, _ -> },
+    onClearAllMemories: () -> Unit = {},
     onDeleteMemory: (String) -> Unit,
     onTogglePinMemory: (String) -> Unit,
     onSendChatMessage: (String, String?, String) -> Unit,
@@ -173,14 +180,20 @@ fun HomeScreen(
     onConsumeNavRoute: () -> Unit,
     onAddTask: (String) -> Unit,
     onToggleTask: (String) -> Unit,
+    onDeleteTask: (String) -> Unit = {},
     onAddFinance: (String, String, String, Double) -> Unit,
     onToggleFinanceSettled: (String) -> Unit,
+    onDeleteFinance: (String) -> Unit = {},
     onToggleHabit: (String) -> Unit,
     onAddHabit: (String) -> Unit,
     onAddNote: (String, String, String) -> Unit,
     onToggleNote: (String) -> Unit,
     onDeleteNote: (String) -> Unit = {},
     onAddRule: (String, String, String, String) -> Unit,
+    onDeleteRule: (String) -> Unit = {},
+    onToggleRule: (String) -> Unit = {},
+    onToggleScreenVision: () -> Unit = {},
+    onAnalyzeScreenNow: () -> Unit = {},
     onSaveParking: (String) -> Unit,
     onSaveMedical: (String) -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
@@ -352,6 +365,11 @@ fun HomeScreen(
                         onExitZenMode = { onUpdateSettings(settings.copy(layoutMode = "standard")) },
                         onQuickReaction = onQuickReaction,
                         onInterruptClick = onInterruptClick,
+                        onToggleScreenVision = onToggleScreenVision,
+                        onAnalyzeScreenNow = onAnalyzeScreenNow,
+                        onToggleFlashlight = onToggleFlashlight,
+                        onRunCommand = onRunOmniCommand,
+                        onOpenCommands = { selectedTab = 4; activeHubModuleId = "mod_commands" },
                         onOpenSettings = { onOpenSettings(0) }
                     )
                     1 -> ChatScreen(
@@ -389,6 +407,8 @@ fun HomeScreen(
                         memories = memories,
                         isGuestMode = settings.guestModeActive,
                         onAddMemory = onAddMemory,
+                        onUpdateMemory = onUpdateMemory,
+                        onClearAllMemories = onClearAllMemories,
                         onDeleteMemory = onDeleteMemory,
                         onTogglePin = onTogglePinMemory
                     )
@@ -418,8 +438,10 @@ fun HomeScreen(
                         onSpeakInGeminiVoice = onSpeakInGeminiVoice,
                         onAddTask = onAddTask,
                         onToggleTask = onToggleTask,
+                        onDeleteTask = onDeleteTask,
                         onAddFinance = onAddFinance,
                         onToggleFinanceSettled = onToggleFinanceSettled,
+                        onDeleteFinance = onDeleteFinance,
                         onToggleHabit = onToggleHabit,
                         onAddHabit = onAddHabit,
                         onAddMemory = onAddMemory,
@@ -427,6 +449,10 @@ fun HomeScreen(
                         onToggleNote = onToggleNote,
                         onDeleteNote = onDeleteNote,
                         onAddRule = onAddRule,
+                        onDeleteRule = onDeleteRule,
+                        onToggleRule = onToggleRule,
+                        onToggleScreenVision = onToggleScreenVision,
+                        onAnalyzeScreenNow = onAnalyzeScreenNow,
                         onSaveParking = onSaveParking,
                         onSaveMedical = onSaveMedical,
                         onToggleWakeWord = onToggleWakeWord,
@@ -521,6 +547,11 @@ private fun OrbTab(
     onExitZenMode: () -> Unit,
     onQuickReaction: (String) -> Unit,
     onInterruptClick: () -> Unit,
+    onToggleScreenVision: () -> Unit = {},
+    onAnalyzeScreenNow: () -> Unit = {},
+    onToggleFlashlight: () -> Unit = {},
+    onRunCommand: (String) -> Unit = {},
+    onOpenCommands: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
     val isActive = uiState.state == SuzyState.CONNECTING ||
@@ -730,6 +761,75 @@ private fun OrbTab(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (settings.layoutMode != "zen") {
+                // Essential Agent Quick-Action Buttons Dock
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp)
+                ) {
+                    GlassCard(
+                        shape = RoundedCornerShape(50),
+                        accentBorder = if (uiState.isScreenVisionActive) NeonCyan else NeonPurple,
+                        modifier = Modifier.clickable { onToggleScreenVision() }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                            Icon(Icons.Rounded.Visibility, contentDescription = "Watch Screen", tint = if (uiState.isScreenVisionActive) NeonCyan else NeonPink, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (uiState.isScreenVisionActive) "VISION ON" else "WATCH SCREEN",
+                                color = if (uiState.isScreenVisionActive) NeonCyan else TextPrimary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    GlassCard(
+                        shape = RoundedCornerShape(50),
+                        accentBorder = Color(0xFF34D399),
+                        modifier = Modifier.clickable { onAnalyzeScreenNow() }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = "Scan Screen", tint = Color(0xFF34D399), modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("SCAN SCREEN", color = Color(0xFF34D399), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    GlassCard(
+                        shape = RoundedCornerShape(50),
+                        accentBorder = if (uiState.isFlashlightOn) Color(0xFFF59E0B) else null,
+                        modifier = Modifier.clickable { onToggleFlashlight() }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                            Icon(Icons.Rounded.FlashlightOn, contentDescription = "Torch", tint = if (uiState.isFlashlightOn) Color(0xFFF59E0B) else TextSecondary, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (uiState.isFlashlightOn) "TORCH ON" else "TORCH", color = TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    GlassCard(
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.clickable { onRunCommand("screenshot lo") }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                            Icon(Icons.Rounded.Screenshot, contentDescription = "Screenshot", tint = NeonCyan, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("SHOT", color = TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    GlassCard(
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.clickable { onOpenCommands() }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                            Icon(Icons.Rounded.Dashboard, contentDescription = "Commands", tint = NeonPink, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("CMDS", color = TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp)
@@ -1022,6 +1122,8 @@ private fun MemoryTab(
     memories: List<MemoryItem>,
     isGuestMode: Boolean,
     onAddMemory: (String, String) -> Unit,
+    onUpdateMemory: (String, String, String) -> Unit = { _, _, _ -> },
+    onClearAllMemories: () -> Unit = {},
     onDeleteMemory: (String) -> Unit,
     onTogglePin: (String) -> Unit
 ) {
@@ -1029,6 +1131,8 @@ private fun MemoryTab(
     var selectedCategory by remember { mutableStateOf("Profile") }
     var inputText by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
+    var editingMemory by remember { mutableStateOf<MemoryItem?>(null) }
+    var editDraftText by remember { mutableStateOf("") }
 
     val filtered = remember(memories, searchQuery) {
         if (searchQuery.isBlank()) memories
@@ -1092,6 +1196,46 @@ private fun MemoryTab(
                 Text("Your Memory Vault is empty.\nAdd preferences or personal facts above!", color = TextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
             }
         } else {
+            editingMemory?.let { targetMem ->
+                AlertDialog(
+                    onDismissRequest = { editingMemory = null },
+                    containerColor = Color(0xFF101226),
+                    title = { Text("Edit Memory", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                    text = {
+                        OutlinedTextField(
+                            value = editDraftText,
+                            onValueChange = { editDraftText = it },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                if (editDraftText.isNotBlank()) {
+                                    onUpdateMemory(targetMem.id, targetMem.category, editDraftText)
+                                }
+                                editingMemory = null
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonCyan)
+                        ) { Text("SAVE", color = Color.Black, fontWeight = FontWeight.Bold) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { editingMemory = null }) { Text("CANCEL", color = TextSecondary) }
+                    }
+                )
+            }
+            if (memories.isNotEmpty()) {
+                Row(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.End) {
+                    Text(
+                        text = "CLEAR ALL MEMORIES",
+                        color = Color(0xFFEF4444),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { onClearAllMemories() }
+                    )
+                }
+            }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                 items(filtered, key = { it.id }) { mem ->
                     GlassCard(
@@ -1110,11 +1254,14 @@ private fun MemoryTab(
                                 Text(mem.content, color = TextPrimary, fontSize = 13.sp)
                             }
                             Row {
+                                IconButton(onClick = { editingMemory = mem; editDraftText = mem.content }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = NeonCyan, modifier = Modifier.size(16.dp))
+                                }
                                 IconButton(onClick = { onTogglePin(mem.id) }, modifier = Modifier.size(30.dp)) {
                                     Icon(Icons.Rounded.PushPin, contentDescription = "Pin", tint = if (mem.pinned) NeonPink else TextSecondary, modifier = Modifier.size(16.dp))
                                 }
                                 IconButton(onClick = { onDeleteMemory(mem.id) }, modifier = Modifier.size(30.dp)) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = TextSecondary, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
                                 }
                             }
                         }

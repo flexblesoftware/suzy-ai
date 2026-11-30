@@ -468,6 +468,23 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateMemory(id: String, category: String, content: String) {
+        val clean = content.trim()
+        if (clean.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = parseMemories(prefs[Keys.MEMORIES_JSON] ?: "[]")
+            prefs[Keys.MEMORIES_JSON] = serializeMemories(current.map {
+                if (it.id == id) it.copy(category = category.ifBlank { it.category }, content = clean) else it
+            })
+        }
+    }
+
+    suspend fun clearAllMemories() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.MEMORIES_JSON] = "[]"
+        }
+    }
+
     suspend fun deleteMemory(id: String) {
         context.dataStore.edit { prefs ->
             val current = parseMemories(prefs[Keys.MEMORIES_JSON] ?: "[]")

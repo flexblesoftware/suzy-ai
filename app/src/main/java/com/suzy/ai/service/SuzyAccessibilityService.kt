@@ -2,15 +2,21 @@ package com.suzy.ai.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.io.ByteArrayOutputStream
+import kotlin.coroutines.resume
 
 class SuzyAccessibilityService : AccessibilityService() {
 
@@ -118,15 +124,119 @@ class SuzyAccessibilityService : AccessibilityService() {
         }
 
         /**
-         * Opens Android Quick Settings Shade, searches for the target tile
-         * (e.g. "Mobile data", "Hotspot", "Wi-Fi", "Bluetooth", "Airplane", "Location"),
-         * clicks it, and collapses the shade.
+         * Reads the complete live on-screen UI hierarchy (active package, visible labels, buttons, inputs)
+         * so the AI Agent can analyze any screen immediately without needing MediaProjection dialogs.
          */
+        fun dumpVisibleScreenContext(): String {
+            val svc = instance
+                ?: return "Accessibility Service is OFF. Enable 'Suzy AI Accessibility Commander' in Settings > 15. All-In-One Permission Manager so Suzy can read and watch any app screen."
+            if (svc.isProtectedBankingAppActive()) {
+                return "[BANKING SAFETY GUARD ACTIVE]: Screen reading paused while a UPI/Banking app is open."
+            }
+            val root = svc.rootInActiveWindow ?: return "Active screen window is currently empty or transitioning."
+            val pkg = root.packageName?.toString().orEmpty().ifBlank { "unknown" }
+            val visibleTexts = LinkedHashSet<String>()
+            val clickableItems = LinkedHashSet<String>()
+
+            fun traverse(node: AccessibilityNodeInfo?, depth: Int) {
+                if (node == null || depth > 18 || visibleTexts.size >= 85) return
+                val t = node.text?.toString()?.trim().orEmpty()
+                val d = node.contentDescription?.toString()?.trim().orEmpty()
+                if (t.isNotBlank()) {
+                    visibleTexts.add(t.take(120))
+                    if (node.isClickable) clickableItems.add(t.take(60))
+                } else if (d.isNotBlank()) {
+                    visibleTexts.add(d.take(120))
+                    if (node.isClickable) clickableItems.add(d.take(60))
+                }
+                for (i in 0 until node.childCount) {
+                    traverse(node.getChild(i), depth + 1)
+                }
+            }
+
+            traverse(root, 0)
+            val summary = buildString {
+                appendLine("Active App Package: $pkg")
+                if (clickableItems.isNotEmpty()) {
+                    appendLine("Clickable Buttons/Controls: ${clickableItems.take(20).joinToString(" | ")}")
+                }
+                if (visibleTexts.isNotEmpty()) {
+                    appendLine("Visible Screen Text:")
+                    visibleTexts.forEach { appendLine("- $it") }
+                } else {
+                    appendLine("No text nodes detected on current canvas.")
+                }
+            }.trim()
+            ScreenVisionBridge.updateScreenSummary(summary)
+            return summary
+        }
 
         /**
-         * Repeatedly scans the active window for any matching button text (e.g. "Install", "Uninstall", "OK")
-         * and clicks it automatically. Used for Play Store downloads and app uninstall confirmations.
+         * Captures a live compressed JPEG screenshot (Base64) via Android 11+ AccessibilityService.takeScreenshot
+         * so Gemini Live Voice & Multimodal Chat can visually inspect the exact screen pixels in real time.
          */
+        suspend fun captureScreenJpegBase64(): String? {
+            val svc = instance ?: return null
+            if (svc.isProtectedBankingAppActive()) return null
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+
+            return suspendCancellableCoroutine { cont ->
+                try {
+                    svc.takeScreenshot(
+                        Display.DEFAULT_DISPLAY,
+                        svc.mainExecutor,
+                        object : TakeScreenshotCallback {
+                            override fun onSuccess(screenshot: ScreenshotResult) {
+                                try {
+                                    val hwBuffer = screenshot.hardwareBuffer
+                                    val colorSpace = screenshot.colorSpace
+                                    val hwBitmap = Bitmap.wrapHardwareBuffer(hwBuffer, colorSpace)
+                                    hwBuffer.close()
+                                    if (hwBitmap == null) {
+                                        if (cont.isActive) cont.resume(null)
+                                        return
+                                    }
+                                    val softBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                    hwBitmap.recycle()
+
+                                    val maxDim = 768
+                                    val scale = minOf(
+                                        maxDim.toFloat() / softBitmap.width.coerceAtLeast(1),
+                                        maxDim.toFloat() / softBitmap.height.coerceAtLeast(1),
+                                        1.0f
+                                    )
+                                    val finalBmp = if (scale < 0.99f) {
+                                        Bitmap.createScaledBitmap(
+                                            softBitmap,
+                                            (softBitmap.width * scale).toInt().coerceAtLeast(1),
+                                            (softBitmap.height * scale).toInt().coerceAtLeast(1),
+                                            true
+                                        ).also { softBitmap.recycle() }
+                                    } else {
+                                        softBitmap
+                                    }
+
+                                    val baos = ByteArrayOutputStream()
+                                    finalBmp.compress(Bitmap.CompressFormat.JPEG, 68, baos)
+                                    finalBmp.recycle()
+                                    val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                                    if (cont.isActive) cont.resume(b64)
+                                } catch (_: Exception) {
+                                    if (cont.isActive) cont.resume(null)
+                                }
+                            }
+
+                            override fun onFailure(errorCode: Int) {
+                                if (cont.isActive) cont.resume(null)
+                            }
+                        }
+                    )
+                } catch (_: Exception) {
+                    if (cont.isActive) cont.resume(null)
+                }
+            }
+        }
+
         fun autoClickSequence(keywords: List<String>, labelForLog: String, maxAttempts: Int = 5, intervalMs: Long = 900L): Boolean {
             val svc = instance ?: return false
             val handler = Handler(Looper.getMainLooper())
@@ -159,7 +269,6 @@ class SuzyAccessibilityService : AccessibilityService() {
             val handler = Handler(Looper.getMainLooper())
             svc.performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
 
-            // Attempt 1 after 450ms (first QS page)
             handler.postDelayed({
                 val root = svc.rootInActiveWindow
                 var tapped = false
@@ -178,7 +287,6 @@ class SuzyAccessibilityService : AccessibilityService() {
                         handler.postDelayed({ svc.performGlobalAction(GLOBAL_ACTION_BACK) }, 220L)
                     }, 350L)
                 } else {
-                    // Swipe QS left to check page 2 of tiles
                     val dm = svc.resources.displayMetrics
                     val p = Path().apply {
                         moveTo(dm.widthPixels * 0.85f, dm.heightPixels * 0.30f)
@@ -218,11 +326,9 @@ class SuzyAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Lightweight event hook; active queries happen on demand
     }
 
     override fun onInterrupt() {
-        // Required override
     }
 
     override fun onDestroy() {

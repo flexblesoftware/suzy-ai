@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
@@ -169,8 +170,10 @@ fun HubAndModulesScreen(
     onSpeakInGeminiVoice: (String) -> Unit,
     onAddTask: (String) -> Unit,
     onToggleTask: (String) -> Unit,
+    onDeleteTask: (String) -> Unit = {},
     onAddFinance: (String, String, String, Double) -> Unit,
     onToggleFinanceSettled: (String) -> Unit,
+    onDeleteFinance: (String) -> Unit = {},
     onToggleHabit: (String) -> Unit,
     onAddHabit: (String) -> Unit,
     onAddMemory: (String, String) -> Unit = { _, _ -> },
@@ -178,6 +181,10 @@ fun HubAndModulesScreen(
     onToggleNote: (String) -> Unit,
     onDeleteNote: (String) -> Unit = {},
     onAddRule: (String, String, String, String) -> Unit,
+    onDeleteRule: (String) -> Unit = {},
+    onToggleRule: (String) -> Unit = {},
+    onToggleScreenVision: () -> Unit = {},
+    onAnalyzeScreenNow: () -> Unit = {},
     onSaveParking: (String) -> Unit,
     onSaveMedical: (String) -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
@@ -710,7 +717,12 @@ fun HubAndModulesScreen(
                                     Text("${f.kind} • ${f.title}", color = if (f.settled) TextSecondary else TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     Text(f.dueDateOrNote, color = TextSecondary, fontSize = 10.sp)
                                 }
-                                Text("₹${f.amountInr.toInt()}${if (f.settled) " ✓" else ""}", color = if (f.settled) Color(0xFF34D399) else Color(0xFFF59E0B), fontWeight = FontWeight.Bold)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("₹${f.amountInr.toInt()}${if (f.settled) " ✓" else ""}", color = if (f.settled) Color(0xFF34D399) else Color(0xFFF59E0B), fontWeight = FontWeight.Bold)
+                                    IconButton(onClick = { onDeleteFinance(f.id) }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
+                                    }
+                                }
                             }
                         }
                     }
@@ -740,8 +752,13 @@ fun HubAndModulesScreen(
                     tasks.forEach { t ->
                         GlassCard(modifier = Modifier.fillMaxWidth().clickable { onToggleTask(t.id) }) {
                             Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                                Text(t.title, color = if (t.completed) TextSecondary else TextPrimary, fontSize = 13.sp)
-                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = if (t.completed) Color(0xFF34D399) else TextSecondary)
+                                Text(t.title, color = if (t.completed) TextSecondary else TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = if (t.completed) Color(0xFF34D399) else TextSecondary)
+                                    IconButton(onClick = { onDeleteTask(t.id) }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
+                                    }
+                                }
                             }
                         }
                     }
@@ -759,6 +776,48 @@ fun HubAndModulesScreen(
                 "mod_vision" -> {
                     var clipText by remember { mutableStateOf("") }
                     var translateInput by remember { mutableStateOf("") }
+                    GlassCard(accentBorder = NeonPink, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("LIVE SCREEN VISION & 4-SIDED NEON GLOW", color = NeonPink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Turn ON to illuminate all 4 screen edges with animated neon glow while Suzy watches & analyzes any app screen in real time.",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = onToggleScreenVision,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (uiState.isScreenVisionActive) Color(0xFFEF4444) else NeonCyan
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = if (uiState.isScreenVisionActive) "STOP WATCHING" else "WATCH SCREEN",
+                                        color = if (uiState.isScreenVisionActive) Color.White else Color.Black,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                                Button(
+                                    onClick = onAnalyzeScreenNow,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34D399)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("ANALYZE SCREEN", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                }
+                            }
+                            if (uiState.latestScreenSummary.isNotBlank()) {
+                                Text(
+                                    text = uiState.latestScreenSummary.take(400),
+                                    color = TextPrimary,
+                                    fontSize = 10.sp,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                        }
+                    }
+
                     GlassCard(accentBorder = NeonCyan, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("VISION CAMERA & SCREENSHOT TOOLS", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -968,6 +1027,24 @@ fun HubAndModulesScreen(
                                 placeholder = { Text("dnd on karo, brightness 80% karo, volume 100% karo", fontSize = 11.sp) },
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                listOf(
+                                    "+ Torch ON" to "flashlight on karo",
+                                    "+ DND ON" to "dnd on karo",
+                                    "+ Bright 70%" to "brightness 70% karo",
+                                    "+ Vol 90%" to "volume 90% karo",
+                                    "+ 25m Timer" to "25 min timer lagao",
+                                    "+ Watch Screen" to "watch screen"
+                                ).forEach { (chipLbl, cmdSnippet) ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            newActions = if (newActions.isBlank()) cmdSnippet else "$newActions, $cmdSnippet"
+                                        },
+                                        label = { Text(chipLbl, fontSize = 10.sp) }
+                                    )
+                                }
+                            }
                             Button(
                                 onClick = {
                                     if (newTrigger.isNotBlank() && newActions.isNotBlank()) {
@@ -987,10 +1064,25 @@ fun HubAndModulesScreen(
                     if (rules.isNotEmpty()) {
                         Text("YOUR SAVED CUSTOM MACROS (${rules.size})", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         rules.forEach { r ->
-                            GlassCard(modifier = Modifier.fillMaxWidth().clickable { onRunCommand(r.triggerPhrase) }) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text("${r.kind} • \"${r.triggerPhrase}\"", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    Text(r.actionSummary, color = TextSecondary, fontSize = 11.sp)
+                            GlassCard(
+                                accentBorder = if (r.enabled) NeonCyan else null,
+                                modifier = Modifier.fillMaxWidth().clickable { onRunCommand(r.triggerPhrase) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text("${r.kind} • \"${r.triggerPhrase}\"", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text(r.actionSummary, color = TextSecondary, fontSize = 11.sp)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Switch(checked = r.enabled, onCheckedChange = { onToggleRule(r.id) })
+                                        IconButton(onClick = { onDeleteRule(r.id) }, modifier = Modifier.size(30.dp)) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "Delete Macro", tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
+                                        }
+                                    }
                                 }
                             }
                         }

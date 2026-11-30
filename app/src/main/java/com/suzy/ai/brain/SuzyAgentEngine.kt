@@ -9,6 +9,8 @@ import com.suzy.ai.data.SuzySettings
 import com.suzy.ai.network.OpenAiCompatChatClient
 import com.suzy.ai.network.WebSearchClient
 import com.suzy.ai.tools.SuzyTools
+import com.suzy.ai.service.ScreenVisionOverlayService
+import com.suzy.ai.service.SuzyAccessibilityService
 import com.suzy.ai.util.LocationHelper
 import org.json.JSONObject
 import java.util.Locale
@@ -199,6 +201,25 @@ object SuzyAgentEngine {
                         Triple("ERROR", "MEDIUM", "Location unavailable: ${err.message}")
                     }
                 )
+            }
+
+            "watch_and_analyze_screen" -> {
+                val keepWatching = args.optBoolean("keep_watching", true)
+                if (keepWatching) {
+                    ScreenVisionOverlayService.startOverlay(context)
+                }
+                val screenDump = SuzyAccessibilityService.dumpVisibleScreenContext()
+                Triple("VERIFIED", "MEDIUM", "Screen Vision Neon Border Active.\n$screenDump")
+            }
+
+            "tap_on_screen" -> {
+                val target = args.optString("target_text").trim()
+                if (target.isBlank()) {
+                    Triple("ERROR", "HIGH", "target_text is required")
+                } else {
+                    val res = tools.performAccessibilityAction("click_text", target)
+                    Triple("VERIFIED", "HIGH", res)
+                }
             }
 
             "get_battery_and_device_status" -> {

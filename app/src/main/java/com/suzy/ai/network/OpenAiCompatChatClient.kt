@@ -193,6 +193,41 @@ object OpenAiCompatChatClient {
             put(JSONObject().apply {
                 put("type", "function")
                 put("function", JSONObject().apply {
+                    put("name", "watch_and_analyze_screen")
+                    put("description", "Turn on 4-sided neon screen vision and read/analyze all visible text, buttons, prices, and elements currently on the user's phone screen.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "object")
+                        put("properties", JSONObject().apply {
+                            put("keep_watching", JSONObject().apply {
+                                put("type", "boolean")
+                                put("description", "true to keep watching screen with neon edge border")
+                            })
+                        })
+                    })
+                })
+            })
+
+            put(JSONObject().apply {
+                put("type", "function")
+                put("function", JSONObject().apply {
+                    put("name", "tap_on_screen")
+                    put("description", "Click or tap any visible button or text label on the user's current phone screen.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "object")
+                        put("properties", JSONObject().apply {
+                            put("target_text", JSONObject().apply {
+                                put("type", "string")
+                                put("description", "Visible button or label text to click")
+                            })
+                        })
+                        put("required", JSONArray().put("target_text"))
+                    })
+                })
+            })
+
+            put(JSONObject().apply {
+                put("type", "function")
+                put("function", JSONObject().apply {
                     put("name", "get_battery_and_device_status")
                     put("description", "Get live phone battery percentage, charging status, temperature, free storage, and RAM usage.")
                     put("parameters", JSONObject().apply {
