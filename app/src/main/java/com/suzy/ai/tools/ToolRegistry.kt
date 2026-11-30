@@ -68,6 +68,22 @@ object ToolRegistry {
             verificationMethod = "Step-by-step outcome aggregation"
         ),
         RegisteredToolSpec(
+            name = "web_search",
+            description = "Search live web via DuckDuckGo (free), Tavily, or Serper with source URLs",
+            requiredPermissions = listOf("INTERNET"),
+            riskLevel = "LOW",
+            requiresConfirmation = false,
+            verificationMethod = "HTTP status + non-empty URL-validated results + cache TTL"
+        ),
+        RegisteredToolSpec(
+            name = "get_current_location",
+            description = "Foreground on-demand GPS/Network location & reverse geocoding",
+            requiredPermissions = listOf("ACCESS_FINE_LOCATION or ACCESS_COARSE_LOCATION"),
+            riskLevel = "MEDIUM",
+            requiresConfirmation = false,
+            verificationMethod = "LocationManager provider check + accuracy & timestamp readback"
+        ),
+        RegisteredToolSpec(
             name = "get_battery_status",
             description = "Read battery level, charging state, and temperature",
             requiredPermissions = emptyList(),

@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.MonetizationOn
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
@@ -127,7 +127,7 @@ fun DiceAndCoinScreen() {
         GlassCard(accentBorder = NeonPurple, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Casino, contentDescription = null, tint = NeonPink, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = NeonPink, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("DICE ROLLER (1–4 DICE)", color = NeonPink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
@@ -174,7 +174,7 @@ fun DiceAndCoinScreen() {
                     colors = ButtonDefaults.buttonColors(containerColor = NeonPurple),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Rounded.Casino, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("ROLL DICE", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                 }

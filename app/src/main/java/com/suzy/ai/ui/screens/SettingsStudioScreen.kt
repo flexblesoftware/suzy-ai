@@ -68,6 +68,7 @@ import com.suzy.ai.data.SuzyCatalog
 import com.suzy.ai.data.SuzySettings
 import androidx.compose.runtime.rememberCoroutineScope
 import com.suzy.ai.network.OpenAiCompatChatClient
+import com.suzy.ai.network.WebSearchClient
 import com.suzy.ai.security.SecureKeyStore
 import com.suzy.ai.tools.ToolRegistry
 import com.suzy.ai.update.GitHubReleaseGate
@@ -127,6 +128,10 @@ fun SettingsScreen(
     var mandatoryUpdateGate by remember(current) { mutableStateOf(current.mandatoryUpdateGateEnabled) }
     var appLockEnabled by remember(current) { mutableStateOf(current.appLockEnabled) }
     var lowEffectsMode by remember(current) { mutableStateOf(current.lowEffectsMode) }
+    var webSearchEnabled by remember(current) { mutableStateOf(current.webSearchEnabled) }
+    var webSearchProvider by remember(current) { mutableStateOf(current.webSearchProvider) }
+    var webSearchApiKey by remember(current) { mutableStateOf(current.webSearchApiKey) }
+    var webTestStatus by remember { mutableStateOf("") }
     var releaseCheckMsg by remember { mutableStateOf("") }
     var conversationLang by remember(current) { mutableStateOf(current.conversationLanguage) }
     var langSearch by remember { mutableStateOf("") }
@@ -193,6 +198,9 @@ fun SettingsScreen(
                 mandatoryUpdateGateEnabled = mandatoryUpdateGate,
                 appLockEnabled = appLockEnabled,
                 lowEffectsMode = lowEffectsMode,
+                webSearchEnabled = webSearchEnabled,
+                webSearchProvider = webSearchProvider,
+                webSearchApiKey = webSearchApiKey,
                 conversationLanguage = conversationLang,
                 voiceName = voiceName,
                 activePersonaName = cleanName,
@@ -240,7 +248,8 @@ fun SettingsScreen(
     val studios = listOf(
         StudioCategory(1, "1. Chat AI Providers Studio", "Groq, OpenRouter & Custom OpenAI-Compatible (Test & Fetch Models)", Icons.Rounded.AutoAwesome, NeonPink, isNew = true),
         StudioCategory(11, "2. Gemini Live Voice Studio", "Dedicated Gemini-Only Live Voice Keys & Strict Model Selector", Icons.Rounded.GraphicEq, NeonCyan, isNew = true),
-        StudioCategory(12, "3. GitHub Updates & Mandatory Gate", "Configurable Owner/Repo & Mandatory Stable Release Gate", Icons.Rounded.Backup, Color(0xFF34D399), isNew = true),
+        StudioCategory(16, "3. Live Web Search & Research Studio", "DuckDuckGo (Free), Tavily & Serper BYOK + Test Connection", Icons.Rounded.AutoAwesome, NeonCyan, isNew = true),
+        StudioCategory(12, "4. GitHub Updates & Mandatory Gate", "Configurable Owner/Repo & Mandatory Stable Release Gate", Icons.Rounded.Backup, Color(0xFF34D399), isNew = true),
         StudioCategory(13, "4. Tool Registry & Keystore Vault", "Registered Android Tools, Risk Levels & AES-256 Keystore Status", Icons.Rounded.Security, Color(0xFFF59E0B), isNew = true),
         StudioCategory(14, "5. Conversation Language Studio", "Searchable Language Picker (Default: Hinglish hi-en)", Icons.Rounded.RecordVoiceOver, NeonCyan, isNew = true),
         StudioCategory(15, "6. Usage & System Health Studio", "Active Provider Health, Hardware RAM Mode & Diagnostics", Icons.Rounded.BugReport, Color(0xFF34D399), isNew = true),
@@ -540,6 +549,65 @@ fun SettingsScreen(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
+                            }
+                        }
+                    }
+
+                    16 -> {
+                        GlassCard(accentBorder = NeonCyan, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("LIVE WEB SEARCH & RESEARCH STUDIO", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("DuckDuckGo works free with no API key. Tavily and Serper require your own API key (stored encrypted in Android Keystore).", color = TextSecondary, fontSize = 11.sp)
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                    Text("Enable Live Web Search", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Switch(checked = webSearchEnabled, onCheckedChange = { webSearchEnabled = it })
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    WebSearchClient.supportedProviders.forEach { (id, lbl) ->
+                                        FilterChip(
+                                            selected = webSearchProvider.equals(id, true),
+                                            onClick = { webSearchProvider = id; webTestStatus = "" },
+                                            label = { Text(lbl, fontSize = 10.sp) }
+                                        )
+                                    }
+                                }
+                                if (!webSearchProvider.equals("duckduckgo", true)) {
+                                    OutlinedTextField(
+                                        value = webSearchApiKey,
+                                        onValueChange = { webSearchApiKey = it },
+                                        label = { Text("${webSearchProvider.uppercase()} API Key (Keystore Encrypted)") },
+                                        singleLine = true,
+                                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                        trailingIcon = {
+                                            IconButton(onClick = { showKey = !showKey }) {
+                                                Icon(if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null)
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        webTestStatus = "Testing web search..."
+                                        scope.launch {
+                                            val res = WebSearchClient.testConnection(webSearchProvider, webSearchApiKey)
+                                            webTestStatus = res.fold(
+                                                onSuccess = { it },
+                                                onFailure = { "Error: ${it.message}" }
+                                            )
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("TEST WEB SEARCH CONNECTION", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                                if (webTestStatus.isNotBlank()) {
+                                    Text(
+                                        text = webTestStatus,
+                                        color = if (webTestStatus.startsWith("OK")) Color(0xFF34D399) else Color(0xFFEF4444),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         }
                     }

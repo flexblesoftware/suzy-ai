@@ -212,8 +212,10 @@ fun HubAndModulesScreen(
         DedicatedHubModule("mod_tactical", "Jarvis Tactical Radar", "Compass, Wi-Fi, Decibel, Steps, Battery & Storage", "53-57, 70, 102", Icons.Rounded.Explore, Color(0xFF38BDF8)),
         DedicatedHubModule("mod_automation", "Macros, Webhooks & GitHub", "Command Simulator, Termux Webhooks & Build Radar", "19, 23, 36, 61", Icons.Rounded.Terminal, NeonPink),
         DedicatedHubModule("mod_sanctuary", "Sanctuary & Audio Lab", "Night Sleep Mixer, Loudness Boost & Driving HUD", "5, 17, 60", Icons.Rounded.NightlightRound, Color(0xFF818CF8)),
-        DedicatedHubModule("mod_dice_coin", "Dice Roller & Coin Flip", "Heads/Tails Coin & 1–4 Dice Roller with History", "NEW", Icons.Rounded.Casino, NeonPink),
-        DedicatedHubModule("mod_templates", "Quick Reply Templates", "1-Tap Copy & Share Messages for Calls, Work & Care", "NEW", Icons.Rounded.ChatBubble, NeonCyan),
+        DedicatedHubModule("mod_web_search", "Live Web Search", "DuckDuckGo, Tavily & Serper Live Research with Sources", "NEW", Icons.Rounded.Search, NeonCyan),
+        DedicatedHubModule("mod_location", "Location & Nearby", "Foreground GPS, Reverse Geocode & Nearby Places Maps", "NEW", Icons.Rounded.Explore, Color(0xFF34D399)),
+        DedicatedHubModule("mod_dice_coin", "Dice Roller & Coin Flip", "Heads/Tails Coin & 1–4 Dice Roller with History", "NEW", Icons.Rounded.AutoAwesome, NeonPink),
+        DedicatedHubModule("mod_templates", "Quick Reply Templates", "1-Tap Copy & Share Messages for Calls, Work & Care", "NEW", Icons.Rounded.MarkChatRead, NeonCyan),
         DedicatedHubModule("mod_device_info", "Device & Hardware Specs", "Live RAM, Storage, CPU ABI, Display & OS Info", "NEW", Icons.Rounded.Speed, Color(0xFF38BDF8)),
         DedicatedHubModule("mod_stopwatch", "Precision Stopwatch", "Live Millisecond Stopwatch with Lap Recorder", "NEW", Icons.Rounded.Timer, Color(0xFFF59E0B)),
         DedicatedHubModule("mod_apps", "Smart App Launcher", "Search Installed Apps, Pin Favourites & 1-Tap Launch", "NEW", Icons.Rounded.Apps, NeonCyan),
@@ -346,6 +348,17 @@ fun HubAndModulesScreen(
             }
 
             when (activeModuleId) {
+                "mod_web_search" -> {
+                    WebSearchScreen(
+                        settings = settings,
+                        onSpeakSummary = onSpeakInGeminiVoice
+                    )
+                }
+
+                "mod_location" -> {
+                    LocationScreen()
+                }
+
                 "mod_dice_coin" -> {
                     DiceAndCoinScreen()
                 }

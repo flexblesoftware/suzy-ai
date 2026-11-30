@@ -56,6 +56,9 @@ data class SuzySettings(
     val mandatoryUpdateGateEnabled: Boolean = true,
     val appLockEnabled: Boolean = false,
     val lowEffectsMode: Boolean = false,
+    val webSearchEnabled: Boolean = true,
+    val webSearchProvider: String = "duckduckgo",
+    val webSearchApiKey: String = "",
     val voiceName: String = "Aoede",
     val activePersonaName: String = "Suzy",
     val activeMoodId: String = "romantic",
@@ -153,6 +156,9 @@ class SettingsRepository(private val context: Context) {
         val MANDATORY_UPDATE_GATE = booleanPreferencesKey("mandatory_update_gate_v6")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled_v6")
         val LOW_EFFECTS_MODE = booleanPreferencesKey("low_effects_mode_v6")
+        val WEB_SEARCH_ENABLED = booleanPreferencesKey("web_search_enabled_v8")
+        val WEB_SEARCH_PROVIDER = stringPreferencesKey("web_search_provider_v8")
+        val WEB_SEARCH_API_KEY = stringPreferencesKey("web_search_api_key_v8")
         val VOICE_NAME = stringPreferencesKey("voice_name")
         val PERSONA_NAME = stringPreferencesKey("persona_name")
         val ACTIVE_MOOD = stringPreferencesKey("active_mood")
@@ -253,6 +259,9 @@ class SettingsRepository(private val context: Context) {
             mandatoryUpdateGateEnabled = prefs[Keys.MANDATORY_UPDATE_GATE] ?: true,
             appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
             lowEffectsMode = prefs[Keys.LOW_EFFECTS_MODE] ?: false,
+            webSearchEnabled = prefs[Keys.WEB_SEARCH_ENABLED] ?: true,
+            webSearchProvider = prefs[Keys.WEB_SEARCH_PROVIDER] ?: "duckduckgo",
+            webSearchApiKey = SecureKeyStore.decrypt(prefs[Keys.WEB_SEARCH_API_KEY] ?: ""),
             voiceName = prefs[Keys.VOICE_NAME] ?: "Aoede",
             activePersonaName = personaName,
             activeMoodId = prefs[Keys.ACTIVE_MOOD] ?: "romantic",
@@ -357,6 +366,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.MANDATORY_UPDATE_GATE] = settings.mandatoryUpdateGateEnabled
             prefs[Keys.APP_LOCK_ENABLED] = settings.appLockEnabled
             prefs[Keys.LOW_EFFECTS_MODE] = settings.lowEffectsMode
+            prefs[Keys.WEB_SEARCH_ENABLED] = settings.webSearchEnabled
+            prefs[Keys.WEB_SEARCH_PROVIDER] = settings.webSearchProvider.trim().ifBlank { "duckduckgo" }
+            prefs[Keys.WEB_SEARCH_API_KEY] = SecureKeyStore.encrypt(settings.webSearchApiKey.trim())
             prefs[Keys.VOICE_NAME] = settings.voiceName.trim()
             prefs[Keys.PERSONA_NAME] = settings.activePersonaName.trim()
             prefs[Keys.ACTIVE_MOOD] = settings.activeMoodId.trim()
