@@ -4,9 +4,9 @@ echo "[1/5] Removing deprecated GeminiChatClient.kt (if present)..."
 rm -f app/src/main/java/com/suzy/ai/network/GeminiChatClient.kt
 echo "[2/5] Patching AndroidManifest.xml..."
 python3 patch_manifest_and_push.py
-echo "[3/5] Staging Suzy AI v6.6 Phase 5: Quick Notes & Journal [NEW], Usage & System Health Studio [NEW], Clean 1-15 Numbering & English UI Polish..."
+echo "[3/5] Staging Suzy AI v6.7 Phase 6: Call Transcripts [NEW] & Emergency SOS / Medical ID [NEW]..."
 git add -A
-git commit -m "Suzy AI v6.6 Phase 5: Quick Notes & Journal [NEW], Usage & System Health Studio [NEW], 1-15 Settings numbering & English UI polish" || true
+git commit -m "Suzy AI v6.7 Phase 6: Dedicated Call Transcripts viewer [NEW] & Emergency SOS / Medical ID module [NEW]" || true
 echo "[4/5] Pushing to GitHub..."
 git push
 echo "[5/5] Watching GitHub Actions Cloud Build..."

@@ -162,6 +162,7 @@ fun HubAndModulesScreen(
     parkingNote: String,
     medicalId: String,
     transcripts: List<SavedTranscript>,
+    onClearTranscripts: () -> Unit = {},
     updateStatus: String,
     onUpdateSettings: (SuzySettings) -> Unit,
     onRunCommand: (String) -> Unit,
@@ -211,6 +212,8 @@ fun HubAndModulesScreen(
         DedicatedHubModule("mod_tactical", "Jarvis Tactical Radar", "Compass, Wi-Fi, Decibel, Steps, Battery & Storage", "53-57, 70, 102", Icons.Rounded.Explore, Color(0xFF38BDF8)),
         DedicatedHubModule("mod_automation", "Macros, Webhooks & GitHub", "Command Simulator, Termux Webhooks & Build Radar", "19, 23, 36, 61", Icons.Rounded.Terminal, NeonPink),
         DedicatedHubModule("mod_sanctuary", "Sanctuary & Audio Lab", "Night Sleep Mixer, Loudness Boost & Driving HUD", "5, 17, 60", Icons.Rounded.NightlightRound, Color(0xFF818CF8)),
+        DedicatedHubModule("mod_history", "Call Transcripts", "Search, Copy, Share & Manage Live Call Logs", "NEW", Icons.Rounded.History, NeonCyan),
+        DedicatedHubModule("mod_sos", "Emergency SOS & Medical", "112 Quick Dial, Torch SOS & Personal Medical ID", "NEW", Icons.Rounded.LocalHospital, Color(0xFFEF4444)),
         DedicatedHubModule("mod_notes", "Quick Notes & Journal", "Memos, Shopping List, Medicine & Daily Journal", "NEW", Icons.Rounded.MarkChatRead, NeonPurple),
         DedicatedHubModule("mod_contacts", "Favourite Contacts", "VIP Call, SMS & WhatsApp Shortcuts with Confirm Dialog", "NEW", Icons.Rounded.PhoneInTalk, Color(0xFF10B981)),
         DedicatedHubModule("mod_search", "Universal Local Search", "Search Chats, Memories, Tasks, Notes, Finance & Tools", "NEW", Icons.Rounded.Search, NeonCyan),
@@ -332,6 +335,22 @@ fun HubAndModulesScreen(
             }
 
             when (activeModuleId) {
+                "mod_history" -> {
+                    CallHistoryScreen(
+                        transcripts = transcripts,
+                        onClearTranscripts = onClearTranscripts
+                    )
+                }
+
+                "mod_sos" -> {
+                    EmergencySosScreen(
+                        medicalId = medicalId,
+                        emergencyContacts = favouriteContacts,
+                        onSaveMedical = onSaveMedical,
+                        onToggleFlashlight = onToggleFlashlight
+                    )
+                }
+
                 "mod_notes" -> {
                     QuickNotesScreen(
                         notes = notes,

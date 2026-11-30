@@ -583,6 +583,10 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         viewModelScope.launch { omniRepo.clearChatHistory() }
     }
 
+    fun clearCallTranscripts() {
+        viewModelScope.launch { repo.clearTranscripts() }
+    }
+
     fun addPlannerTask(title: String) {
         viewModelScope.launch { omniRepo.addTask(title) }
     }
