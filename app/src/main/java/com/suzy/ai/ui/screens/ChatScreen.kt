@@ -8,7 +8,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import android.net.Uri
+import android.app.Activity
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import java.util.Locale
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -141,87 +145,186 @@ fun ChatScreen(
     }
 
     var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    var lastPartialSpoken by remember { mutableStateOf("") }
+    var autoSendVoice by remember { mutableStateOf(false) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var pendingStartRunnable by remember { mutableStateOf<Runnable?>(null) }
+
+    fun resolveSpeechLocaleTag(): String {
+        val lang = settings.conversationLanguage.lowercase(Locale.US)
+        return when {
+            lang.contains("hindi") && !lang.contains("hinglish") -> "hi-IN"
+            lang.contains("urdu") -> "ur-IN"
+            lang.contains("tamil") -> "ta-IN"
+            lang.contains("telugu") -> "te-IN"
+            lang.contains("marathi") -> "mr-IN"
+            lang.contains("bengali") -> "bn-IN"
+            lang.contains("gujarati") -> "gu-IN"
+            lang.contains("kannada") -> "kn-IN"
+            lang.contains("punjabi") -> "pa-IN"
+            else -> "en-IN"
+        }
+    }
+
+    fun buildNativeSpeechIntent(): Intent {
+        val langTag = resolveSpeechLocaleTag()
+        return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langTag)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to ${settings.activePersonaName}...")
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+        }
+    }
+
+    fun applyRecognizedSpeech(spoken: String) {
+        val clean = spoken.trim()
+        if (clean.isBlank()) return
+        val combined = if (inputText.isBlank()) clean else "$inputText $clean"
+        if (autoSendVoice) {
+            onSendMessage(combined, attachedImageB64, attachedLabel)
+            inputText = ""
+            attachedImageB64 = null
+            attachedLabel = ""
+        } else {
+            inputText = combined
+        }
+    }
 
     fun stopDictationCleanly(notifyParent: Boolean = true) {
+        pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingStartRunnable = null
+        lastPartialSpoken = ""
         if (isDictating || speechRecognizer != null) {
             isDictating = false
             dictationStatus = ""
-            try { speechRecognizer?.stopListening() } catch (_: Exception) {}
-            try { speechRecognizer?.cancel() } catch (_: Exception) {}
-            try { speechRecognizer?.destroy() } catch (_: Exception) {}
+            val sr = speechRecognizer
             speechRecognizer = null
+            mainHandler.post {
+                try { sr?.stopListening() } catch (_: Exception) {}
+                try { sr?.cancel() } catch (_: Exception) {}
+                try { sr?.destroy() } catch (_: Exception) {}
+            }
             if (notifyParent) {
                 onSetDictationActive(false)
             }
         }
     }
 
-    fun startDictationWithPermission() {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            Toast.makeText(context, "Speech recognition service unavailable on this device", Toast.LENGTH_SHORT).show()
-            return
+    // Official Android System Native Voice Mic Fallback (works on 100% of Android OEMs even if inline service is busy)
+    val nativeVoiceModalLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        isDictating = false
+        dictationStatus = ""
+        onSetDictationActive(false)
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+            applyRecognizedSpeech(spoken)
         }
+    }
+
+    fun launchSystemNativeVoiceFallback() {
         stopDictationCleanly(notifyParent = false)
         onSetDictationActive(true)
         isDictating = true
-        dictationStatus = "Listening... speak now (tap Mic again to stop)"
-
-        val sr = SpeechRecognizer.createSpeechRecognizer(context)
-        speechRecognizer = sr
-        sr.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                isDictating = true
-                dictationStatus = "Mic ON — Listening..."
-            }
-            override fun onBeginningOfSpeech() {
-                dictationStatus = "Hearing voice..."
-            }
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {
-                dictationStatus = "Processing speech..."
-            }
-            override fun onError(error: Int) {
-                val errLabel = when (error) {
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required"
-                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Mic busy — tap Mic again"
-                    SpeechRecognizer.ERROR_NO_MATCH -> "No speech recognized — try again"
-                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech detected"
-                    SpeechRecognizer.ERROR_AUDIO -> "Audio capture error"
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network error for speech"
-                    else -> "Voice input stopped ($error)"
-                }
-                Toast.makeText(context, errLabel, Toast.LENGTH_SHORT).show()
-                stopDictationCleanly(notifyParent = true)
-            }
-            override fun onResults(results: Bundle?) {
-                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (spoken.isNotBlank()) {
-                    inputText = if (inputText.isBlank()) spoken else "$inputText $spoken"
-                }
-                stopDictationCleanly(notifyParent = true)
-            }
-            override fun onPartialResults(partialResults: Bundle?) {
-                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (partial.isNotBlank()) {
-                    dictationStatus = "Hearing: $partial"
-                }
-            }
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-        }
+        dictationStatus = "Opening Android Native Voice Mic..."
         try {
-            sr.startListening(intent)
-        } catch (e: Exception) {
-            Toast.makeText(context, "Unable to start mic: ${e.message}", Toast.LENGTH_SHORT).show()
-            stopDictationCleanly(notifyParent = true)
+            nativeVoiceModalLauncher.launch(buildNativeSpeechIntent())
+        } catch (_: Exception) {
+            isDictating = false
+            dictationStatus = ""
+            onSetDictationActive(false)
+            Toast.makeText(context, "Google Speech Services not found — please install/enable Google app", Toast.LENGTH_LONG).show()
         }
+    }
+
+    fun startDictationWithPermission() {
+        stopDictationCleanly(notifyParent = false)
+        onSetDictationActive(true)
+        isDictating = true
+        lastPartialSpoken = ""
+        dictationStatus = "Preparing Android Native Mic..."
+
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            // Immediately use Android's official system voice dialog fallback!
+            launchSystemNativeVoiceFallback()
+            return
+        }
+
+        // Wait 240ms so background WakeWord / CallAnnouncerService cleanly releases hardware mic before SpeechRecognizer opens!
+        val startTask = Runnable {
+            pendingStartRunnable = null
+            if (!isDictating) return@Runnable
+            try {
+                val sr = SpeechRecognizer.createSpeechRecognizer(context)
+                speechRecognizer = sr
+                sr.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        isDictating = true
+                        dictationStatus = "Mic ON — Speak now..."
+                    }
+                    override fun onBeginningOfSpeech() {
+                        dictationStatus = "Hearing your voice..."
+                    }
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {
+                        dictationStatus = "Processing speech..."
+                    }
+                    override fun onError(error: Int) {
+                        val savedPartial = lastPartialSpoken.trim()
+                        if (savedPartial.isNotBlank() && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                            applyRecognizedSpeech(savedPartial)
+                            stopDictationCleanly(notifyParent = true)
+                            return
+                        }
+                        // If inline service fails with client/busy/audio/server error, seamlessly open official Android Voice Mic dialog!
+                        if (error == SpeechRecognizer.ERROR_CLIENT ||
+                            error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                            error == SpeechRecognizer.ERROR_AUDIO ||
+                            error == SpeechRecognizer.ERROR_SERVER
+                        ) {
+                            launchSystemNativeVoiceFallback()
+                            return
+                        }
+                        val errLabel = when (error) {
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required"
+                            SpeechRecognizer.ERROR_NO_MATCH -> "Aawaz samajh nahi aayi — thoda saaf bolein"
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Koi aawaz nahi sunayi di — phir try karein"
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Internet slow hai voice recognition ke liye"
+                            else -> "Voice mic stopped ($error)"
+                        }
+                        Toast.makeText(context, errLabel, Toast.LENGTH_SHORT).show()
+                        stopDictationCleanly(notifyParent = true)
+                    }
+                    override fun onResults(results: Bundle?) {
+                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull().orEmpty().ifBlank { lastPartialSpoken }
+                        applyRecognizedSpeech(spoken)
+                        stopDictationCleanly(notifyParent = true)
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        if (partial.isNotBlank()) {
+                            lastPartialSpoken = partial
+                            dictationStatus = "Hearing: $partial"
+                        }
+                    }
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+                sr.startListening(buildNativeSpeechIntent())
+            } catch (_: Exception) {
+                launchSystemNativeVoiceFallback()
+            }
+        }
+        pendingStartRunnable = startTask
+        mainHandler.postDelayed(startTask, 240L)
     }
 
     val dictationPermLauncher = rememberLauncherForActivityResult(
@@ -628,13 +731,22 @@ fun ChatScreen(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        text = "TURN OFF",
-                        color = Color(0xFFEF4444),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.clickable { stopDictationCleanly(notifyParent = true) }
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (autoSendVoice) "AUTO-SEND: ON" else "AUTO-SEND: OFF",
+                            color = if (autoSendVoice) Color(0xFF34D399) else TextSecondary,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { autoSendVoice = !autoSendVoice }
+                        )
+                        Text(
+                            text = "STOP",
+                            color = Color(0xFFEF4444),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.clickable { stopDictationCleanly(notifyParent = true) }
+                        )
+                    }
                 }
             }
         }

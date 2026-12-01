@@ -1004,16 +1004,19 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         isChatDictating = active
         externalMicGuard.isSuzyActivelyRecording = active || isRecordingVoiceprint || isSessionActive()
         if (active) {
+            // Release ALL Suzy audio focus & background mic listeners BEFORE Android native SpeechRecognizer starts!
+            // Never call requestAudioFocus() or play ToneGenerator here — that blocks Google SpeechRecognizer!
             CallAnnouncerService.stopGuard(appContext)
-            audioEngine.requestAudioFocus()
-            audioEngine.playMicToggleSound(true)
+            if (isSessionActive() && !audioEngine.isMuted) {
+                audioEngine.isMuted = true
+                _uiState.update { it.copy(isMuted = true) }
+            }
+            audioEngine.abandonAudioFocus()
             _uiState.update { it.copy(isWakeWordListening = false) }
         } else {
-            audioEngine.playMicToggleSound(false)
-            audioEngine.abandonAudioFocus()
             if (isAppInForeground && hasMicrophonePermission() && settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled && !isRecordingVoiceprint && !isSessionActive() && !externalMicGuard.isYieldedToExternalApp) {
                 viewModelScope.launch {
-                    delay(250L)
+                    delay(350L)
                     if (!isChatDictating && !isSessionActive() && isAppInForeground && hasMicrophonePermission()) {
                         CallAnnouncerService.startGuard(appContext)
                         refreshGuardAndPermissions()
@@ -1240,7 +1243,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 if (_uiState.value.isScreenVisionActive) {
                     startLiveCallScreenVisionLoop()
                 }
-                audioEngine.isMuted = false
+                audioEngine.clearMicMuteAndResume()
+                lastAiPlaybackFinishedAtMs = 0L
                 awaitingAiReplyForTurn = false
                 receivedAudioInCurrentTurn = false
                 suppressedDuplicateTurnActive = false
@@ -1362,8 +1366,17 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onAudioOutput = { pcm ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
-                // ZERO-REPEAT GATE: Drop phantom unprompted 2nd-turn audio or already-suppressed duplicate turns!
-                if (!awaitingAiReplyForTurn || suppressedDuplicateTurnActive) return@GeminiLiveClient
+                if (suppressedDuplicateTurnActive) return@GeminiLiveClient
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val msSinceLastAiEnd = if (lastAiPlaybackFinishedAtMs > 0L) (nowElapsed - lastAiPlaybackFinishedAtMs) else Long.MAX_VALUE
+                // ZERO-REPEAT GATE: Drop phantom unprompted 2nd-turn audio arriving right after previous AI turn,
+                // while NEVER dropping a genuine reply after user speech or first-turn conversation!
+                if (!awaitingAiReplyForTurn) {
+                    if (msSinceLastAiEnd < 2400L) {
+                        return@GeminiLiveClient
+                    }
+                    awaitingAiReplyForTurn = true
+                }
 
                 thinkingWatchdogJob?.cancel()
                 turnDrainJob?.cancel()
@@ -1393,7 +1406,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onTextOutput = { text ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
-                if (!awaitingAiReplyForTurn || suppressedDuplicateTurnActive) return@GeminiLiveClient
+                if (suppressedDuplicateTurnActive) return@GeminiLiveClient
+                val msSinceLastAiEnd = if (lastAiPlaybackFinishedAtMs > 0L) (SystemClock.elapsedRealtime() - lastAiPlaybackFinishedAtMs) else Long.MAX_VALUE
+                if (!awaitingAiReplyForTurn && msSinceLastAiEnd < 2400L) return@GeminiLiveClient
                 val nextCaption = (_uiState.value.liveCaption + text).takeLast(320)
                 val msSincePrev = SystemClock.elapsedRealtime() - lastAiPlaybackFinishedAtMs
                 // If Gemini 2.5 Native Audio glitches and starts repeating the exact same sentence a 2nd time,
@@ -1418,6 +1433,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 if (EchoGuardHelper.isLikelySelfEchoTranscript(candidate, lastAiSpokenOutput, elapsedSinceAi)) {
                     return@GeminiLiveClient
                 }
+                armTurnForAiReply()
                 userSpeechBuffer.append(spokenChunk)
             },
             onToolCall = { callId: String, name: String, args: JSONObject ->
@@ -1746,6 +1762,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         awaitingAiReplyForTurn = false
         receivedAudioInCurrentTurn = false
         suppressedDuplicateTurnActive = false
+        lastAiPlaybackFinishedAtMs = 0L
         pendingWakeGreetingPrompt = null
         externalMicGuard.isSuzyActivelyRecording = false
         AnnouncerStateBridge.isLiveCallSessionActive = false
@@ -1962,14 +1979,27 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         }
         val next = !_uiState.value.isMuted
         isUserManuallyMuted = next
-        audioEngine.isMuted = next
-        if (next) audioEngine.resetVadState()
+        if (next) {
+            audioEngine.isMuted = true
+            audioEngine.resetVadState()
+        } else {
+            audioEngine.clearMicMuteAndResume()
+            if (_uiState.value.state == SuzyState.SPEAKING) {
+                audioEngine.flushPlayback(immediateReopen = true)
+            }
+            // If AudioRecord had stopped due to an earlier hardware hiccup, recover live call seamlessly
+            if (isSessionActive() && !audioEngine.isRecording) {
+                startSession()
+                return
+            }
+        }
         // Play ascending sound when mic turns ON (!next), descending sound when mic turns OFF (next)
         audioEngine.playMicToggleSound(!next)
         val activeName = settings.value.activePersonaName
         val newStatus = if (next) "Mic OFF (Muted) — Tap Mic to Turn ON" else "$activeName is listening..."
         _uiState.update {
             it.copy(
+                state = if (!next && it.state == SuzyState.SPEAKING) SuzyState.LISTENING else it.state,
                 isMuted = next,
                 amplitude = if (next) 0f else it.amplitude,
                 statusText = newStatus
@@ -2007,8 +2037,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         awaitingAiReplyForTurn = false
         receivedAudioInCurrentTurn = false
         suppressedDuplicateTurnActive = false
-        audioEngine.flushPlayback()
-        audioEngine.resetVadState()
+        lastAiPlaybackFinishedAtMs = 0L
+        audioEngine.flushPlayback(immediateReopen = true)
+        audioEngine.clearMicMuteAndResume()
         _uiState.update {
             it.copy(
                 state = SuzyState.LISTENING,

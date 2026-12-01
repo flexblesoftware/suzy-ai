@@ -59,6 +59,7 @@ class GeminiLiveClient(
         val normalized = if (clean.startsWith("models/")) clean else "models/$clean"
         return when (tier) {
             0 -> normalized to true
+            99 -> normalized to false
             1 -> "models/gemini-2.5-flash-native-audio-preview-12-2025" to true
             2 -> "models/gemini-2.5-flash-native-audio-preview-12-2025" to false
             else -> "models/gemini-2.0-flash-live-001" to false
@@ -144,6 +145,13 @@ class GeminiLiveClient(
 
     private fun tryNextFallbackOrError(reason: String) {
         cancelWatchdog()
+        val s = lastSettings
+        // If Google rejected an optional extended config field (e.g. thinkingConfig) on the user's selected model,
+        // retry ONCE on the EXACT SAME model with clean core config (zero model substitution!)
+        if (currentTier == 0 && s != null && (reason.contains("thinkingConfig", ignoreCase = true) || reason.contains("Invalid JSON", ignoreCase = true) || reason.contains("1007"))) {
+            connect(s, tier = 99)
+            return
+        }
         val modelUsed = activeModelUsed.ifBlank { "selected model" }
         onError("Live Voice handshake failed on '$modelUsed' ($reason). Check your Gemini API key or select models/gemini-2.5-flash-native-audio-preview-12-2025 in Settings > 2. Gemini Live Voice Studio.")
     }
@@ -192,7 +200,7 @@ class GeminiLiveClient(
                         put("activityHandling", if (settings.bargeInEnabled) "START_OF_ACTIVITY_INTERRUPTS" else "NO_INTERRUPTION")
                     })
                 }
-                if (currentTier <= 2) {
+                if (currentTier <= 2 || currentTier == 99) {
                     put("inputAudioTranscription", JSONObject())
                     put("outputAudioTranscription", JSONObject())
                 }

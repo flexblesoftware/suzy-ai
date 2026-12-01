@@ -105,15 +105,16 @@ class AudioEngine(
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS -> {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 focusPausedBySystem = true
-                isMuted = true
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_GAIN,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                focusPausedBySystem = true
+                focusPausedBySystem = false
             }
-            AudioManager.AUDIOFOCUS_GAIN -> {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                // Do not permanently lock out user mic on transient OEM focus glitches;
+                // real phone calls are handled cleanly by CallPrivacyShield.
                 focusPausedBySystem = false
             }
         }
@@ -185,8 +186,20 @@ class AudioEngine(
         return if (isUsingBuiltInSpeaker()) "Speaker" else "Earpiece"
     }
 
+    private fun effectivePlaybackEndMs(now: Long): Long {
+        val pendingBytes = queuedPlaybackBytes.get().toInt().coerceAtLeast(0)
+        val queueEnd = if (pendingBytes > 0) {
+            val pendingMs = EchoGuardHelper.computePcmDurationMs(pendingBytes, SAMPLE_RATE_OUT)
+            now + HAL_OUTPUT_LATENCY_MS + pendingMs
+        } else {
+            0L
+        }
+        return max(playbackDrainEndTimeMs, queueEnd)
+    }
+
     fun isPlaybackActiveNow(): Boolean {
-        return queuedPlaybackBytes.get() > 0L || SystemClock.elapsedRealtime() < playbackDrainEndTimeMs
+        val now = SystemClock.elapsedRealtime()
+        return queuedPlaybackBytes.get() > 0L || (playbackDrainEndTimeMs > 0L && now < playbackDrainEndTimeMs)
     }
 
     fun echoTailGuardMs(): Long {
@@ -199,17 +212,24 @@ class AudioEngine(
 
     fun isEchoGateActive(): Boolean {
         val now = SystemClock.elapsedRealtime()
-        val pendingMs = EchoGuardHelper.computePcmDurationMs(queuedPlaybackBytes.get().toInt().coerceAtLeast(0), SAMPLE_RATE_OUT)
-        val effectiveDrainEnd = max(playbackDrainEndTimeMs, now + pendingMs)
-        return now < (effectiveDrainEnd + echoTailGuardMs()) || now < chimeSuppressUntilMs
+        if (now < chimeSuppressUntilMs) return true
+        val effectiveEnd = effectivePlaybackEndMs(now)
+        if (effectiveEnd <= 0L) return false
+        return now < (effectiveEnd + echoTailGuardMs())
     }
 
     fun remainingEchoGateMs(): Long {
         val now = SystemClock.elapsedRealtime()
-        val pendingMs = EchoGuardHelper.computePcmDurationMs(queuedPlaybackBytes.get().toInt().coerceAtLeast(0), SAMPLE_RATE_OUT)
-        val effectiveDrainEnd = max(playbackDrainEndTimeMs, now + pendingMs)
-        val gateUntil = max(effectiveDrainEnd + echoTailGuardMs(), chimeSuppressUntilMs)
+        val effectiveEnd = effectivePlaybackEndMs(now)
+        val playbackGateUntil = if (effectiveEnd > 0L) (effectiveEnd + echoTailGuardMs()) else 0L
+        val gateUntil = max(playbackGateUntil, chimeSuppressUntilMs)
         return (gateUntil - now).coerceAtLeast(0L)
+    }
+
+    fun clearMicMuteAndResume() {
+        isMuted = false
+        focusPausedBySystem = false
+        vadResetRequested = true
     }
 
     fun resetVadState() {
@@ -225,7 +245,7 @@ class AudioEngine(
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
-                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                     .setAudioAttributes(attrs)
                     .setAcceptsDelayedFocusGain(false)
                     .setWillPauseWhenDucked(false)
@@ -238,7 +258,7 @@ class AudioEngine(
                 am.requestAudioFocus(
                     focusChangeListener,
                     AudioManager.STREAM_VOICE_CALL,
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
                 )
             }
             hasAudioFocus = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
@@ -313,7 +333,7 @@ class AudioEngine(
     }
 
     fun playMicToggleSound(isMicOn: Boolean) {
-        chimeSuppressUntilMs = max(chimeSuppressUntilMs, SystemClock.elapsedRealtime() + 450L)
+        chimeSuppressUntilMs = max(chimeSuppressUntilMs, SystemClock.elapsedRealtime() + 240L)
         scope.launch(Dispatchers.IO) {
             var tg: ToneGenerator? = null
             try {
@@ -450,6 +470,7 @@ class AudioEngine(
         }
 
         stopRecordingOnly()
+        focusPausedBySystem = false
         requestAudioFocus()
         configureVoiceCommunicationRouting(preferSpeakerphone)
 
@@ -478,7 +499,7 @@ class AudioEngine(
             var bargeInStreak = 0
             var utteranceEnergySum = 0f
             var utteranceEnergyCount = 0
-            var ambientNoiseFloor = 0.025f
+            var ambientNoiseFloor = 0.010f
 
             fun resetLocalVad() {
                 preRollBuffer.clear()
@@ -529,7 +550,7 @@ class AudioEngine(
                             i += 2
                         }
                         val rms = if (samples > 0) sqrt(sumSq / samples) else 0.0
-                        val normAmp = (rms / 7200.0).toFloat().coerceIn(0f, 1f)
+                        val normAmp = (rms / 5200.0).toFloat().coerceIn(0f, 1f)
 
                         // STRICT PLAYBACK-AWARE ECHO GATE:
                         // While Suzy is playing audio OR within HAL + room echo decay tail,
@@ -572,7 +593,7 @@ class AudioEngine(
                         val frameCopy = chunkBytes.copyOf(read)
                         onAmplitude(normAmp)
 
-                        val speechThreshold = max(0.060f, ambientNoiseFloor * 2.35f).coerceIn(0.060f, 0.26f)
+                        val speechThreshold = max(0.022f, ambientNoiseFloor * 2.10f).coerceIn(0.022f, 0.16f)
 
                         if (normAmp >= speechThreshold) {
                             voicedFramesStreak++
@@ -586,7 +607,7 @@ class AudioEngine(
                                 preRollBuffer.addLast(frameCopy)
                                 while (preRollBuffer.size > PRE_ROLL_FRAME_COUNT) preRollBuffer.removeFirst()
 
-                                if (voicedFramesStreak >= 2) {
+                                if (voicedFramesStreak >= 2 || normAmp >= speechThreshold * 1.65f) {
                                     isUplinkOpenForUtterance = true
                                     isUserSpeakingNow = true
                                     val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else normAmp
@@ -608,7 +629,7 @@ class AudioEngine(
                             voicedFramesStreak = 0
                             if (!isUplinkOpenForUtterance) {
                                 // Quiet room: adapt noise floor slowly and keep rolling 400ms pre-roll ONLY (send NOTHING!)
-                                ambientNoiseFloor = (ambientNoiseFloor * 0.96f + normAmp * 0.04f).coerceIn(0.01f, 0.12f)
+                                ambientNoiseFloor = (ambientNoiseFloor * 0.96f + normAmp * 0.04f).coerceIn(0.005f, 0.065f)
                                 preRollBuffer.addLast(frameCopy)
                                 while (preRollBuffer.size > PRE_ROLL_FRAME_COUNT) preRollBuffer.removeFirst()
                             } else {
@@ -628,7 +649,7 @@ class AudioEngine(
                                 }
 
                                 // At ~1040ms (26 frames), close uplink cleanly and send ONE audioStreamEnd
-                                if (silentFramesSinceVoice >= 26) {
+                                if (silentFramesSinceVoice >= 28) {
                                     isUplinkOpenForUtterance = false
                                     isUserSpeakingNow = false
                                     silentFramesSinceVoice = 0
@@ -821,6 +842,7 @@ class AudioEngine(
 
     fun releaseAll() {
         playbackEpoch++
+        focusPausedBySystem = false
         playbackDrainEndTimeMs = 0L
         chimeSuppressUntilMs = 0L
         currentPlaybackRms = 0f

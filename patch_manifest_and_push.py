@@ -63,6 +63,25 @@ if os.path.exists(manifest_path):
     if "ScreenCaptureService" not in xml:
         xml = xml.replace('</application>', f'{screen_capture_block}    </application>', 1)
 
+    queries_block = '''
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+'''
+    if "android.speech.RecognitionService" not in xml:
+        if "<queries>" in xml:
+            xml = xml.replace("<queries>", "<queries>\n        <intent><action android:name=\"android.speech.RecognitionService\" /></intent>\n        <intent><action android:name=\"android.speech.action.RECOGNIZE_SPEECH\" /></intent>", 1)
+        else:
+            xml = xml.replace("<application", f"{queries_block}\n    <application", 1)
+
     open(manifest_path, "w", encoding="utf-8").write(xml)
     print("AndroidManifest.xml patched with ScreenCaptureService (mediaProjection), Accessibility, Overlay & Permissions!")
 
