@@ -589,11 +589,19 @@ class SuzyTools(private val context: Context) {
     }
 
     fun cleanYouTubeQuery(raw: String): String {
-        return raw
-            .replace(Regex("(?i)\\b(suji|suzy|vikram|youtube par|youtube pe|youtube mein|youtube me|youtube|yt|open karo|open|kholo|khol do|search karo|search kar|search|khojo|dhundo|play karo|play|chalao|chala do|bajao|baja do|lagao|laga do|dikhao|sunao|karo|kar do|please|par|pe|mein|me|us par|uspar|usme|us mein|wahan|koi|ek)\\b"), " ")
-            .replace(Regex("[।,.!?\"']"), " ")
+        val cleaned = raw
+            .replace(Regex("(?i)(?:youtube_search_play|browser_search|maps_search):"), " ")
+            .substringBefore("|")
+            .replace(Regex("(यूट्यूब|सर्च करो|सर्च कर|सर्च|प्ले करो|प्ले|खोलो|चलाओ|चला दो|बजाओ|बजा दो|लगाओ|लगा दो|करो|कर दो|कोई|एक|पर|में|पे|उसमें|उसपर|सुजी|सूजी)"), " ")
+            .replace(Regex("(?i)\\b(suji|suzy|vikram|youtube par|youtube pe|youtube mein|youtube me|youtube|yt|open karo|open|kholo|khol do|search karo|search kar|search|khojo|dhundo|play karo|play|chalao|chala do|bajao|baja do|lagao|laga do|dikhao|sunao|karo|kar do|please|par|pe|mein|me|us par|uspar|usme|us mein|wahan|koi|ek|achha|accha|badhiya|badiya|sa|si)\\b"), " ")
+            .replace(Regex("[।,.!?\"':|]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+        return when (cleaned.lowercase(Locale.US)) {
+            "song", "songs", "gaana", "gana", "ganna", "music", "सॉन्ग", "सॉन्ग्स", "गाना", "गाने", "म्यूजिक" -> "trending hindi songs"
+            "video", "videos", "वीडियो" -> "trending videos"
+            else -> cleaned
+        }
     }
 
     fun searchAndPlayOnYouTube(rawQuery: String, autoPlay: Boolean = false): String {

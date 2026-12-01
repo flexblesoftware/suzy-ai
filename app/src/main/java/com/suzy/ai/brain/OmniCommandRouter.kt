@@ -139,6 +139,11 @@ object OmniCommandRouter {
         "और" to "aur",
         "फिर" to "then",
         "उसके बाद" to "then",
+        "कोई" to "koi",
+        "अच्छा" to "achha",
+        "बढ़िया" to "badhiya",
+        "नया" to "new",
+        "ट्रेंडिंग" to "trending",
         "पर" to "par",
         "में" to "mein",
         "पे" to "pe"
@@ -167,6 +172,14 @@ object OmniCommandRouter {
 
         for (step in normalized) {
             val l = step.lowercase(Locale.US)
+            if (l.startsWith("youtube_search_play:") ||
+                l.startsWith("browser_search:") ||
+                l.startsWith("maps_search:") ||
+                l.startsWith("install_and_open:")
+            ) {
+                resolved.add(step)
+                continue
+            }
 
             if (l.contains("youtube") || l.contains("yt ")) lastActiveContext = "youtube"
             else if (l.contains("maps") || l.contains("google maps")) lastActiveContext = "maps"
@@ -260,8 +273,10 @@ object OmniCommandRouter {
 
     private fun extractYouTubeQueryStatic(step: String): String {
         return step
-            .replace(Regex("(?i)\\b(suji|suzy|vikram|youtube par|youtube pe|youtube mein|youtube me|youtube|yt|open karo|open|kholo|khol do|search karo|search kar|search|khojo|dhundo|play karo|play|chalao|chala do|bajao|baja do|lagao|laga do|dikhao|sunao|karo|kar do|please|par|pe|mein|me|us par|uspar|usme|us mein|wahan|koi|ek)\\b"), " ")
-            .replace(Regex("[।,.!?\"']"), " ")
+            .replace(Regex("(?i)(?:youtube_search_play|browser_search|maps_search):"), " ")
+            .substringBefore("|")
+            .replace(Regex("(?i)\\b(suji|suzy|vikram|youtube par|youtube pe|youtube mein|youtube me|youtube|yt|open karo|open|kholo|khol do|search karo|search kar|search|khojo|dhundo|play karo|play|chalao|chala do|bajao|baja do|lagao|laga do|dikhao|sunao|karo|kar do|please|par|pe|mein|me|us par|uspar|usme|us mein|wahan|koi|ek|achha|accha|badhiya|badiya|sa|si)\\b"), " ")
+            .replace(Regex("[।,.!?\"':|]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
     }
@@ -316,10 +331,19 @@ object OmniCommandRouter {
         val text = normalizeHindiAndHinglish(rawInput)
         if (text.isBlank()) return CommandExecutionOutcome(false, "")
 
-        val rawSegments = text.split(Regex("\\s+(?:aur|and|then)\\s+|[,।]", RegexOption.IGNORE_CASE))
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-        val segments = prepareSmartAgentPipeline(rawSegments)
+        val lowerText = text.lowercase(Locale.US)
+        val segments = if (lowerText.startsWith("youtube_search_play:") ||
+            lowerText.startsWith("browser_search:") ||
+            lowerText.startsWith("maps_search:") ||
+            lowerText.startsWith("install_and_open:")
+        ) {
+            listOf(text)
+        } else {
+            val rawSegments = text.split(Regex("\\s+(?:aur|and|then)\\s+|[,।]", RegexOption.IGNORE_CASE))
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+            prepareSmartAgentPipeline(rawSegments)
+        }
 
         var workingSettings = currentSettings
         var settingsChanged = false
@@ -416,9 +440,12 @@ object OmniCommandRouter {
             )
         }
         if (lower.startsWith("youtube_search_play:")) {
-            val payload = norm.substringAfter(":")
+            var payload = norm.substringAfter(":")
+            while (payload.lowercase(Locale.US).startsWith("youtube_search_play:")) {
+                payload = payload.substringAfter(":")
+            }
             val query = payload.substringBefore("|").trim()
-            val autoPlay = payload.substringAfter("|", "false").equals("true", ignoreCase = true)
+            val autoPlay = payload.substringAfterLast("|", "false").equals("true", ignoreCase = true)
             return CommandExecutionOutcome(true, tools.searchAndPlayOnYouTube(query, autoPlay))
         }
         if (lower.startsWith("browser_search:")) {
