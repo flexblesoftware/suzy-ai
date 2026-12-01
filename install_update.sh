@@ -20,9 +20,9 @@ rm -f app/src/main/java/com/suzy/ai/ui/screens/DiceAndCoinScreen.kt \
       app/src/main/java/com/suzy/ai/ui/screens/FocusTimerScreen.kt
 echo "[2/5] Patching AndroidManifest.xml..."
 python3 patch_manifest_and_push.py
-echo "[3/5] Staging Suzy AI v15.3 Permanent Live Mic + Android Native Voice Mic Fix..."
+echo "[3/5] Staging Suzy AI v16.0 Gemini-Grade Pro Mic Suite (BT SCO + DSP + Self-Heal + Live Voice Sheet)..."
 git add -A
-git commit -m "Suzy AI v15.3: Permanent fix for Live Call Mic no-reply bug (isEchoGateActive math + VOICE_COMMUNICATION sensitivity + focus) & Android Native Voice Mic (<queries> + focus release + native fallback)" || true
+git commit -m "Suzy AI v16.0: Gemini-grade Pro Mic Engine (BT SCO/BLE hot-plug routing, shared-session AEC, DSP high-pass + soft-voice booster, dead-mic self-healing, Gemini Chat Voice Equalizer Sheet & Go-Live bar)" || true
 echo "[4/5] Pushing to GitHub..."
 git push
 echo "[5/5] Watching GitHub Actions Cloud Build..."

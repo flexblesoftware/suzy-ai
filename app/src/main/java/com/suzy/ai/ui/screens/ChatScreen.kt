@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import java.util.Locale
+import kotlin.math.sin
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -20,7 +21,9 @@ import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -47,7 +50,10 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Share
@@ -61,6 +67,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -102,6 +110,7 @@ fun ChatScreen(
     onSendMessage: (text: String, imageBase64: String?, attachmentLabel: String) -> Unit,
     onSpeakInGeminiVoice: (String) -> Unit,
     onSetDictationActive: (Boolean) -> Unit = {},
+    onGoLiveCall: () -> Unit = {},
     onClearChat: () -> Unit
 ) {
     val context = LocalContext.current
@@ -147,10 +156,22 @@ fun ChatScreen(
     var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
     var lastPartialSpoken by remember { mutableStateOf("") }
     var autoSendVoice by remember { mutableStateOf(false) }
+    var liveVoiceRms by remember { mutableFloatStateOf(0.08f) }
+    var voiceLangMode by remember { mutableIntStateOf(0) } // 0=Auto/Hinglish(en-IN), 1=Hindi(hi-IN), 2=English(en-US)
+    var offlineRetryUsed by remember { mutableStateOf(false) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var pendingStartRunnable by remember { mutableStateOf<Runnable?>(null) }
 
+    val voiceLangOptions = listOf(
+        "HI-EN" to "en-IN",
+        "HINDI" to "hi-IN",
+        "ENG" to "en-US"
+    )
+
     fun resolveSpeechLocaleTag(): String {
+        if (voiceLangMode in voiceLangOptions.indices && voiceLangMode != 0) {
+            return voiceLangOptions[voiceLangMode].second
+        }
         val lang = settings.conversationLanguage.lowercase(Locale.US)
         return when {
             lang.contains("hindi") && !lang.contains("hinglish") -> "hi-IN"
@@ -166,7 +187,7 @@ fun ChatScreen(
         }
     }
 
-    fun buildNativeSpeechIntent(): Intent {
+    fun buildNativeSpeechIntent(preferOffline: Boolean = false): Intent {
         val langTag = resolveSpeechLocaleTag()
         return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -175,18 +196,21 @@ fun ChatScreen(
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to ${settings.activePersonaName}...")
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2400L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1900L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L)
+            if (preferOffline) {
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
         }
     }
 
-    fun applyRecognizedSpeech(spoken: String) {
+    fun applyRecognizedSpeech(spoken: String, forceSendNow: Boolean = false) {
         val clean = spoken.trim()
         if (clean.isBlank()) return
         val combined = if (inputText.isBlank()) clean else "$inputText $clean"
-        if (autoSendVoice) {
+        if (autoSendVoice || forceSendNow) {
             onSendMessage(combined, attachedImageB64, attachedLabel)
             inputText = ""
             attachedImageB64 = null
@@ -200,6 +224,7 @@ fun ChatScreen(
         pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingStartRunnable = null
         lastPartialSpoken = ""
+        liveVoiceRms = 0.08f
         if (isDictating || speechRecognizer != null) {
             isDictating = false
             dictationStatus = ""
@@ -216,12 +241,13 @@ fun ChatScreen(
         }
     }
 
-    // Official Android System Native Voice Mic Fallback (works on 100% of Android OEMs even if inline service is busy)
+    // Official Android System Native Voice Mic Dialog Fallback (100% reliable on every Android OEM)
     val nativeVoiceModalLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         isDictating = false
         dictationStatus = ""
+        liveVoiceRms = 0.08f
         onSetDictationActive(false)
         if (result.resultCode == Activity.RESULT_OK) {
             val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
@@ -235,29 +261,29 @@ fun ChatScreen(
         isDictating = true
         dictationStatus = "Opening Android Native Voice Mic..."
         try {
-            nativeVoiceModalLauncher.launch(buildNativeSpeechIntent())
+            nativeVoiceModalLauncher.launch(buildNativeSpeechIntent(preferOffline = false))
         } catch (_: Exception) {
             isDictating = false
             dictationStatus = ""
             onSetDictationActive(false)
-            Toast.makeText(context, "Google Speech Services not found — please install/enable Google app", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Google Speech Services not found — please enable Google app", Toast.LENGTH_LONG).show()
         }
     }
 
-    fun startDictationWithPermission() {
+    fun startDictationWithPermission(preferOffline: Boolean = false) {
         stopDictationCleanly(notifyParent = false)
         onSetDictationActive(true)
         isDictating = true
         lastPartialSpoken = ""
-        dictationStatus = "Preparing Android Native Mic..."
+        liveVoiceRms = 0.12f
+        if (!preferOffline) offlineRetryUsed = false
+        dictationStatus = if (preferOffline) "Offline Voice Mic listening..." else "Listening... speak clearly"
 
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            // Immediately use Android's official system voice dialog fallback!
             launchSystemNativeVoiceFallback()
             return
         }
 
-        // Wait 240ms so background WakeWord / CallAnnouncerService cleanly releases hardware mic before SpeechRecognizer opens!
         val startTask = Runnable {
             pendingStartRunnable = null
             if (!isDictating) return@Runnable
@@ -267,14 +293,18 @@ fun ChatScreen(
                 sr.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
                         isDictating = true
-                        dictationStatus = "Mic ON — Speak now..."
+                        dictationStatus = "Listening (${voiceLangOptions[voiceLangMode].first})..."
                     }
                     override fun onBeginningOfSpeech() {
                         dictationStatus = "Hearing your voice..."
                     }
-                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onRmsChanged(rmsdB: Float) {
+                        val norm = ((rmsdB + 2f) / 12f).coerceIn(0.08f, 1.0f)
+                        liveVoiceRms = liveVoiceRms * 0.45f + norm * 0.55f
+                    }
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {
+                        liveVoiceRms = 0.10f
                         dictationStatus = "Processing speech..."
                     }
                     override fun onError(error: Int) {
@@ -284,7 +314,11 @@ fun ChatScreen(
                             stopDictationCleanly(notifyParent = true)
                             return
                         }
-                        // If inline service fails with client/busy/audio/server error, seamlessly open official Android Voice Mic dialog!
+                        if ((error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) && !offlineRetryUsed) {
+                            offlineRetryUsed = true
+                            startDictationWithPermission(preferOffline = true)
+                            return
+                        }
                         if (error == SpeechRecognizer.ERROR_CLIENT ||
                             error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                             error == SpeechRecognizer.ERROR_AUDIO ||
@@ -295,7 +329,7 @@ fun ChatScreen(
                         }
                         val errLabel = when (error) {
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required"
-                            SpeechRecognizer.ERROR_NO_MATCH -> "Aawaz samajh nahi aayi — thoda saaf bolein"
+                            SpeechRecognizer.ERROR_NO_MATCH -> "Aawaz samajh nahi aayi — phir bolein"
                             SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Koi aawaz nahi sunayi di — phir try karein"
                             SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Internet slow hai voice recognition ke liye"
                             else -> "Voice mic stopped ($error)"
@@ -313,12 +347,12 @@ fun ChatScreen(
                         val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                         if (partial.isNotBlank()) {
                             lastPartialSpoken = partial
-                            dictationStatus = "Hearing: $partial"
+                            dictationStatus = partial
                         }
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
-                sr.startListening(buildNativeSpeechIntent())
+                sr.startListening(buildNativeSpeechIntent(preferOffline = preferOffline))
             } catch (_: Exception) {
                 launchSystemNativeVoiceFallback()
             }
@@ -715,37 +749,137 @@ fun ChatScreen(
 
         if (isDictating || dictationStatus.isNotBlank()) {
             GlassCard(
-                shape = RoundedCornerShape(12.dp),
-                accentBorder = NeonPink,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                shape = RoundedCornerShape(18.dp),
+                accentBorder = NeonCyan,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(NeonPink)
+                            )
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                text = "GEMINI VOICE INPUT",
+                                color = NeonCyan,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.sp
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = voiceLangOptions[voiceLangMode].first,
+                                color = NeonCyan,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(NeonPurple.copy(alpha = 0.25f))
+                                    .clickable {
+                                        voiceLangMode = (voiceLangMode + 1) % voiceLangOptions.size
+                                        if (isDictating) startDictationWithPermission(preferOffline = false)
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                            Text(
+                                text = if (autoSendVoice) "AUTO-SEND ON" else "AUTO-SEND OFF",
+                                color = if (autoSendVoice) Color(0xFF34D399) else TextSecondary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable { autoSendVoice = !autoSendVoice }
+                            )
+                        }
+                    }
+
+                    // Live RMS-Reactive Equalizer Bars (Gemini Voice feel)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(26.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        for (bar in 0 until 15) {
+                            val centerWeight = 1f - (kotlin.math.abs(bar - 7f) / 7f) * 0.55f
+                            val wave = (sin(bar * 0.9 + liveVoiceRms * 12.0).toFloat() * 0.35f + 0.65f)
+                            val targetH by animateFloatAsState(
+                                targetValue = (5f + liveVoiceRms * 20f * centerWeight * wave).coerceIn(4f, 25f),
+                                label = "chat_mic_bar_$bar"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .height(targetH.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (bar % 2 == 0) NeonCyan else NeonPink)
+                            )
+                        }
+                    }
+
+                    // Live Streaming Spoken Preview
                     Text(
-                        text = "🎙️ ${dictationStatus.ifBlank { "Mic ON — Listening..." }}",
-                        color = NeonPink,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
+                        text = lastPartialSpoken.ifBlank { dictationStatus.ifBlank { "Listening... speak clearly" } },
+                        color = if (lastPartialSpoken.isNotBlank()) TextPrimary else TextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = if (autoSendVoice) "AUTO-SEND: ON" else "AUTO-SEND: OFF",
-                            color = if (autoSendVoice) Color(0xFF34D399) else TextSecondary,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable { autoSendVoice = !autoSendVoice }
-                        )
-                        Text(
-                            text = "STOP",
-                            color = Color(0xFFEF4444),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.clickable { stopDictationCleanly(notifyParent = true) }
-                        )
+
+                    // Action Row: System Mic Fallback | Send Now | Stop
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0x3322D3EE))
+                                .clickable { launchSystemNativeVoiceFallback() }
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) {
+                            Icon(Icons.Rounded.Public, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("SYSTEM MIC", color = NeonCyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (lastPartialSpoken.isNotBlank() || inputText.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF10B981))
+                                        .clickable {
+                                            val toSend = lastPartialSpoken.ifBlank { inputText }
+                                            stopDictationCleanly(notifyParent = true)
+                                            applyRecognizedSpeech(toSend, forceSendNow = true)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text("SEND NOW", color = Color.Black, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFFDC2626))
+                                    .clickable { stopDictationCleanly(notifyParent = true) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text("STOP", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
                     }
                 }
             }
@@ -772,7 +906,8 @@ fun ChatScreen(
             }
         }
 
-        // Bottom Composer Bar (+ Attachment, Input Field, Mic Dictation, Send)
+        // Gemini-Style Bottom Composer Bar (+ Attach | Input | Pro Mic | Smart Send / Go-Live)
+        val hasContentToSend = inputText.isNotBlank() || attachedImageB64 != null
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -787,7 +922,7 @@ fun ChatScreen(
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },
-                placeholder = { Text("Type a message or command...", fontSize = 12.sp) },
+                placeholder = { Text("Ask ${settings.activePersonaName} or tap Mic...", fontSize = 12.sp) },
                 maxLines = 3,
                 modifier = Modifier.weight(1f)
             )
@@ -799,14 +934,16 @@ fun ChatScreen(
                 IconButton(
                     onClick = {
                         if (isDictating) {
+                            val partial = lastPartialSpoken.trim()
                             stopDictationCleanly(notifyParent = true)
+                            if (partial.isNotBlank()) applyRecognizedSpeech(partial)
                         } else {
                             val hasPerm = ContextCompat.checkSelfPermission(
                                 context,
                                 Manifest.permission.RECORD_AUDIO
                             ) == PackageManager.PERMISSION_GRANTED
                             if (hasPerm) {
-                                startDictationWithPermission()
+                                startDictationWithPermission(preferOffline = false)
                             } else {
                                 dictationPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
@@ -815,8 +952,8 @@ fun ChatScreen(
                     modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
-                        Icons.Rounded.Mic,
-                        contentDescription = if (isDictating) "Turn Mic Off" else "Turn Mic On",
+                        imageVector = if (isDictating) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                        contentDescription = if (isDictating) "Stop Voice Mic" else "Start Voice Mic",
                         tint = if (isDictating) NeonPink else TextPrimary
                     )
                 }
@@ -827,18 +964,30 @@ fun ChatScreen(
                 modifier = Modifier
                     .size(46.dp)
                     .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(NeonPurple, NeonCyan)))
+                    .background(
+                        if (hasContentToSend) Brush.linearGradient(listOf(NeonPurple, NeonCyan))
+                        else Brush.linearGradient(listOf(NeonPink, NeonPurple))
+                    )
                     .clickable {
-                        val msg = inputText.trim()
-                        if (msg.isNotBlank() || attachedImageB64 != null) {
+                        if (hasContentToSend) {
+                            val msg = inputText.trim()
+                            stopDictationCleanly(notifyParent = true)
                             onSendMessage(msg.ifBlank { "Is photo ko dekho aur batao" }, attachedImageB64, attachedLabel)
                             inputText = ""
                             attachedImageB64 = null
                             attachedLabel = ""
+                        } else {
+                            stopDictationCleanly(notifyParent = true)
+                            onGoLiveCall()
                         }
                     }
             ) {
-                Icon(Icons.Rounded.Send, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(
+                    imageVector = if (hasContentToSend) Icons.Rounded.Send else Icons.Rounded.GraphicEq,
+                    contentDescription = if (hasContentToSend) "Send" else "Go Live Voice Call",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }

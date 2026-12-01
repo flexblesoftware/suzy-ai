@@ -123,7 +123,9 @@ data class SuzyUiState(
     val emotionHintLabel: String = "",
     val reconnectAttempt: Int = 0,
     val audioRouteLabel: String = "Speaker",
-    val isEchoShieldActive: Boolean = true
+    val isEchoShieldActive: Boolean = true,
+    val isUserVoiceDetected: Boolean = false,
+    val micSourceLabel: String = "HD Voice"
 )
 
 class SuzyViewModel(application: Application) : AndroidViewModel(application), SensorEventListener {
@@ -1297,7 +1299,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                             }
                             thinkingWatchdogJob?.cancel()
                             turnDrainJob?.cancel()
-                            if (_uiState.value.state == SuzyState.SPEAKING && targetSettings.bargeInEnabled && !audioEngine.isUsingBuiltInSpeaker()) {
+                            if (_uiState.value.state == SuzyState.SPEAKING && targetSettings.bargeInEnabled) {
                                 audioEngine.flushPlayback()
                                 _uiState.update {
                                     it.copy(state = SuzyState.LISTENING, statusText = "$activeName is listening...", amplitude = avgEnergy)
@@ -1331,6 +1333,21 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                             // Send audioStreamEnd ONCE only if Gemini has NOT already started speaking!
                             if (!receivedAudioInCurrentTurn && _uiState.value.state != SuzyState.SPEAKING) {
                                 liveClient?.sendAudioStreamEnd()
+                            }
+                        },
+                        onUserVoiceActivityChanged = { active ->
+                            if (gen == sessionGeneration) {
+                                _uiState.update { it.copy(isUserVoiceDetected = active) }
+                            }
+                        },
+                        onAudioRouteChanged = { route ->
+                            if (gen == sessionGeneration) {
+                                _uiState.update { it.copy(audioRouteLabel = route) }
+                            }
+                        },
+                        onMicSourceChanged = { label ->
+                            if (gen == sessionGeneration) {
+                                _uiState.update { it.copy(micSourceLabel = label) }
                             }
                         }
                     )
@@ -1785,7 +1802,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 state = SuzyState.IDLE,
                 statusText = statusOverride,
                 amplitude = 0f,
-                reconnectAttempt = 0
+                reconnectAttempt = 0,
+                isUserVoiceDetected = false
             )
         }
     }
@@ -2001,6 +2019,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             it.copy(
                 state = if (!next && it.state == SuzyState.SPEAKING) SuzyState.LISTENING else it.state,
                 isMuted = next,
+                isUserVoiceDetected = if (next) false else it.isUserVoiceDetected,
                 amplitude = if (next) 0f else it.amplitude,
                 statusText = newStatus
             )

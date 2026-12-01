@@ -1,14 +1,12 @@
-# Implementation Status — Suzy AI v15.3 (Permanent Live Mic & Android Native Voice Mic Fix)
+# Implementation Status — Suzy AI v16.0 (Gemini-Grade Pro Mic & Voice Suite)
 
-1. **Live Call Mic No-Reply Root Cause Fixed (`AudioEngine.kt`):**
-   - Fixed fatal `isEchoGateActive()` & `remainingEchoGateMs()` bug where `max(playbackDrainEndTimeMs, now + 0) + echoTailGuardMs()` always evaluated to `now + 750ms > now`, keeping the echo gate permanently CLOSED (`true`) and dropping 100% of user mic audio.
-   - Calibrated `VOICE_COMMUNICATION` mic threshold (`rms / 5200.0`, `0.022f` floor with 400ms pre-roll) so normal & soft human voice always triggers reliably without streaming room noise.
-   - Switched `AudioFocus` from `AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE` to `AUDIOFOCUS_GAIN_TRANSIENT`, removed silent `isMuted = true` lockouts in `focusChangeListener`, and added `clearMicMuteAndResume()`.
-2. **Live Call Unmute, Interrupt & Reply Gate Fixed (`SuzyViewModel.kt`, `GeminiLiveClient.kt`):**
-   - Unmuting (`toggleMute`) clears focus/VAD flags, flushes playback if needed, and auto-recovers recording if stopped.
-   - `onAudioOutput` only drops rapid unprompted phantom 2x turns (<2.4s after previous AI turn) and never drops genuine user replies; `onUserSpeechOutput` also arms the turn.
-   - Added same-model fallback if Google rejects optional `thinkingConfig` (HTTP/WS 1007).
-3. **Android Native Voice Mic Permanently Fixed (`patch_manifest_and_push.py`, `SuzyViewModel.kt`, `ChatScreen.kt`):**
-   - Added `<queries>` for `android.speech.RecognitionService` & `RECOGNIZE_SPEECH` to `AndroidManifest.xml` (required on Android 11–16).
-   - Stopped `setChatDictationActive(true)` from stealing `AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE` or playing `ToneGenerator` beeps over `SpeechRecognizer`.
-   - Upgraded `ChatScreen.kt` with Main-thread `SpeechRecognizer`, 240ms hardware mic settle delay, partial-result preservation, Indian language locale mapping, `AUTO-SEND` toggle, and automatic fallback to Android's official system Native Voice Mic dialog.
+1. **Pro Live Call Audio Engine (`AudioEngine.kt` + `EchoGuardHelper.kt`):**
+   - **Real-Time Hot-Plug Routing (`AudioDeviceCallback`):** Automatically switches mid-call between Bluetooth Earbuds (BLE/SCO), Wired/USB Headset, Earpiece, and Speakerphone with zero mic drops.
+   - **Shared-Session Hardware AEC:** Binds `AudioTrack` to the active `AudioRecord.audioSessionId` so hardware echo cancellation cancels speaker output cleanly, enabling snappy Gemini-speed turn-taking (140ms BT/headset, 420ms speaker AEC).
+   - **Studio DSP Pre-Processor:** Zero-allocation 1st-order High-Pass DC Blocker removes fan/hum rumble + adaptive soft-speech pre-amp (up to 1.65x gain with safe clamping) captures even quiet speech cleanly.
+   - **Dead-Mic / Zero-PCM Self-Healing Watchdog:** Automatically detects 1.4s of all-zero hardware frames and cycles `VOICE_COMMUNICATION -> VOICE_RECOGNITION -> MIC` seamlessly without interrupting the call.
+   - **Smart Double-Talk Barge-In:** Instant 120ms barge-in on Bluetooth/Headset, plus loud close-mic barge-in protection on Speakerphone.
+2. **Gemini-Style Chat Voice Input (`ChatScreen.kt` + `HomeScreen.kt`):**
+   - Live 15-bar RMS-reactive equalizer sheet with real-time streaming preview, 1-tap `HI-EN / HINDI / ENG` switcher, `AUTO-SEND` toggle, `SEND NOW` button, and 1-tap `SYSTEM MIC` trigger.
+   - Automatic offline fallback (`EXTRA_PREFER_OFFLINE`) on network errors + automatic Android System Voice Dialog fallback on `BUSY/AUDIO/CLIENT/SERVER` errors.
+   - Gemini-style bottom composer bar with dynamic **Send / Go-Live (`GraphicEq`)** button right next to the Pro Mic.

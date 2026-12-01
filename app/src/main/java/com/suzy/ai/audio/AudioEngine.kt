@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -17,6 +18,8 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -38,11 +41,12 @@ class AudioEngine(
     companion object {
         const val SAMPLE_RATE_IN = 16000
         const val SAMPLE_RATE_OUT = 24000
-        private const val HAL_OUTPUT_LATENCY_MS = 220L
+        private const val HAL_OUTPUT_LATENCY_MS = 180L
         private const val PRE_ROLL_FRAME_COUNT = 10 // 10 x 40ms = 400ms pre-roll (zero first-word clipping)
     }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
     var isMuted: Boolean = false
@@ -64,12 +68,22 @@ class AudioEngine(
         private set
 
     @Volatile
+    var activeMicSourceLabel: String = "HD Voice"
+        private set
+
+    @Volatile
     private var preferSpeakerphone: Boolean = true
 
     @Volatile
     private var focusPausedBySystem: Boolean = false
 
-    // Monotonic playback drain & echo-tail tracking (immune to wall-clock adjustments)
+    @Volatile
+    private var activeRecordSessionId: Int = AudioManager.AUDIO_SESSION_ID_GENERATE
+
+    @Volatile
+    private var bluetoothScoStarted: Boolean = false
+
+    // Monotonic playback drain & echo-tail tracking
     @Volatile
     private var playbackDrainEndTimeMs: Long = 0L
 
@@ -90,6 +104,8 @@ class AudioEngine(
     private var playbackJob: Job? = null
     @Volatile
     private var playbackAmpCallback: ((Float) -> Unit)? = null
+    @Volatile
+    private var routeChangedCallback: ((String) -> Unit)? = null
 
     private var recordJob: Job? = null
     private var audioRecord: AudioRecord? = null
@@ -102,6 +118,25 @@ class AudioEngine(
 
     private var focusRequest: AudioFocusRequest? = null
     private var hasAudioFocus: Boolean = false
+    private var deviceCallbackRegistered: Boolean = false
+
+    private val audioDeviceCallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                if (isRecording || audioTrack != null) {
+                    configureVoiceCommunicationRouting(preferSpeakerphone)
+                    routeChangedCallback?.invoke(currentAudioRouteLabel())
+                }
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                if (isRecording || audioTrack != null) {
+                    configureVoiceCommunicationRouting(preferSpeakerphone)
+                    routeChangedCallback?.invoke(currentAudioRouteLabel())
+                }
+            }
+        }
+    } else null
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -113,9 +148,30 @@ class AudioEngine(
                 focusPausedBySystem = false
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
-                // Do not permanently lock out user mic on transient OEM focus glitches;
-                // real phone calls are handled cleanly by CallPrivacyShield.
+                // Never silently deadlock the mic on transient OEM focus glitches;
+                // real phone calls are handled by CallPrivacyShield.
                 focusPausedBySystem = false
+            }
+        }
+    }
+
+    private fun registerRouteWatcherIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !deviceCallbackRegistered && audioDeviceCallback != null) {
+            try {
+                audioManager?.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
+                deviceCallbackRegistered = true
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun unregisterRouteWatcher() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && deviceCallbackRegistered && audioDeviceCallback != null) {
+            try {
+                audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
+            } catch (_: Exception) {
+            } finally {
+                deviceCallbackRegistered = false
             }
         }
     }
@@ -125,6 +181,25 @@ class AudioEngine(
             context,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isBluetoothHeadsetConnected(): Boolean {
+        val am = audioManager ?: return false
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                outputs.any { dev ->
+                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                        dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                am.isBluetoothScoOn || am.isBluetoothA2dpOn
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun isExternalHeadsetConnected(): Boolean {
@@ -170,19 +245,8 @@ class AudioEngine(
     }
 
     fun currentAudioRouteLabel(): String {
-        val am = audioManager
-        if (isExternalHeadsetConnected()) {
-            val isBt = try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && am != null) {
-                    am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
-                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
-                    }
-                } else false
-            } catch (_: Exception) { false }
-            return if (isBt) "Bluetooth" else "Headset"
-        }
+        if (isBluetoothHeadsetConnected()) return "Bluetooth"
+        if (isExternalHeadsetConnected()) return "Headset"
         return if (isUsingBuiltInSpeaker()) "Speaker" else "Earpiece"
     }
 
@@ -290,17 +354,16 @@ class AudioEngine(
         val am = audioManager ?: return
         try {
             am.mode = AudioManager.MODE_IN_COMMUNICATION
+            val btConnected = isBluetoothHeadsetConnected()
             val headsetConnected = isExternalHeadsetConnected()
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val available = am.availableCommunicationDevices
                 val chosen = if (headsetConnected) {
-                    available.firstOrNull {
-                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                            it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
-                    }
+                    available.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
+                        ?: available.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+                        ?: available.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
+                        ?: available.firstOrNull { it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET }
                 } else {
                     val targetType = if (speakerEnabled) {
                         AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
@@ -312,9 +375,24 @@ class AudioEngine(
 
                 if (chosen != null) {
                     am.setCommunicationDevice(chosen)
-                } else if (!speakerEnabled) {
+                } else if (!speakerEnabled && !headsetConnected) {
                     am.clearCommunicationDevice()
                 }
+            }
+
+            // Ensure Bluetooth SCO voice uplink is active on Android < 12 and OEM devices that require it
+            if (btConnected && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                try {
+                    @Suppress("DEPRECATION")
+                    if (!bluetoothScoStarted) {
+                        am.startBluetoothSco()
+                        am.isBluetoothScoOn = true
+                        bluetoothScoStarted = true
+                    }
+                } catch (_: Exception) {
+                }
+            } else if (!btConnected && bluetoothScoStarted) {
+                stopBluetoothScoSafely()
             }
 
             if (headsetConnected) {
@@ -328,26 +406,40 @@ class AudioEngine(
         }
     }
 
+    private fun stopBluetoothScoSafely() {
+        val am = audioManager ?: return
+        try {
+            @Suppress("DEPRECATION")
+            am.isBluetoothScoOn = false
+            @Suppress("DEPRECATION")
+            am.stopBluetoothSco()
+        } catch (_: Exception) {
+        } finally {
+            bluetoothScoStarted = false
+        }
+    }
+
     fun setSpeakerphone(enabled: Boolean) {
         configureVoiceCommunicationRouting(enabled)
+        routeChangedCallback?.invoke(currentAudioRouteLabel())
     }
 
     fun playMicToggleSound(isMicOn: Boolean) {
-        chimeSuppressUntilMs = max(chimeSuppressUntilMs, SystemClock.elapsedRealtime() + 240L)
+        chimeSuppressUntilMs = max(chimeSuppressUntilMs, SystemClock.elapsedRealtime() + 200L)
         scope.launch(Dispatchers.IO) {
             var tg: ToneGenerator? = null
             try {
-                tg = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 68)
+                tg = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 65)
                 if (isMicOn) {
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 80)
-                    delay(90L)
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 100)
-                    delay(120L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 75)
+                    delay(85L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 90)
+                    delay(110L)
                 } else {
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 80)
-                    delay(90L)
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 100)
-                    delay(120L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 75)
+                    delay(85L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 90)
+                    delay(110L)
                 }
             } catch (_: Exception) {
             } finally {
@@ -361,7 +453,7 @@ class AudioEngine(
     }
 
     @SuppressLint("MissingPermission")
-    private fun createValidatedAudioRecord(): AudioRecord? {
+    private fun createValidatedAudioRecord(preferredStartIndex: Int = 0): Pair<AudioRecord, String>? {
         if (!hasRecordPermission()) return null
         try {
             audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -376,13 +468,15 @@ class AudioEngine(
         if (minBuf <= 0) return null
         val bufferSize = max(minBuf * 2, 4096)
 
-        val sources = intArrayOf(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.MIC
+        val candidates = listOf(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION to "HD Voice AEC",
+            MediaRecorder.AudioSource.VOICE_RECOGNITION to "Voice Recog",
+            MediaRecorder.AudioSource.MIC to "Direct Mic"
         )
 
-        for (src in sources) {
+        for (offset in candidates.indices) {
+            val idx = (preferredStartIndex + offset) % candidates.size
+            val (src, label) = candidates[idx]
             var candidate: AudioRecord? = null
             try {
                 candidate = AudioRecord(
@@ -393,8 +487,10 @@ class AudioEngine(
                     bufferSize
                 )
                 if (candidate.state == AudioRecord.STATE_INITIALIZED) {
+                    activeRecordSessionId = candidate.audioSessionId
+                    activeMicSourceLabel = label
                     attachHardwareAudioEffects(candidate.audioSessionId)
-                    return candidate
+                    return candidate to label
                 }
             } catch (_: Exception) {
             }
@@ -462,6 +558,9 @@ class AudioEngine(
         onUserSpeechStart: (avgEnergy: Float) -> Unit = {},
         onUserSpeechPause: (avgEnergy: Float) -> Unit = {},
         onUserSpeechTurnEnded: () -> Unit = {},
+        onUserVoiceActivityChanged: (Boolean) -> Unit = {},
+        onAudioRouteChanged: (String) -> Unit = {},
+        onMicSourceChanged: (String) -> Unit = {},
         allowHeadsetBargeIn: () -> Boolean = { true }
     ) {
         if (!hasRecordPermission()) {
@@ -471,25 +570,34 @@ class AudioEngine(
 
         stopRecordingOnly()
         focusPausedBySystem = false
+        routeChangedCallback = onAudioRouteChanged
+        registerRouteWatcherIfNeeded()
         requestAudioFocus()
         configureVoiceCommunicationRouting(preferSpeakerphone)
+        onAudioRouteChanged(currentAudioRouteLabel())
 
         recordJob = scope.launch(Dispatchers.IO) {
-            val recorder = createValidatedAudioRecord()
-            if (recorder == null) {
+            var sourceIndex = 0
+            var created = createValidatedAudioRecord(sourceIndex)
+            if (created == null) {
                 isRecording = false
                 onError("Unable to initialize microphone hardware (busy or unavailable)")
                 return@launch
             }
+            var recorder = created.first
             audioRecord = recorder
+            onMicSourceChanged(created.second)
 
             val chunkBytes = ByteArray(1280) // 40ms frame at 16kHz 16-bit mono
             var consecutiveReadErrors = 0
+            var consecutiveZeroFrames = 0
+            var selfHealAttempts = 0
+
+            // Studio DSP 1st-Order High-Pass DC Blocker state (removes fan rumble & DC hum)
+            var prevInSample = 0f
+            var prevOutSample = 0f
 
             // Speech-Gated Pre-Roll Uplink State Machine:
-            // - Prevents idle room/fan noise from EVER triggering phantom duplicate Gemini turns
-            // - Preserves 100% of user's first syllable via 400ms ring buffer pre-roll
-            // - Sends a clean quiet tail (1040ms) then fires onUserSpeechTurnEnded() ONCE
             val preRollBuffer = ArrayDeque<ByteArray>(PRE_ROLL_FRAME_COUNT + 2)
             var isUplinkOpenForUtterance = false
             var isUserSpeakingNow = false
@@ -500,6 +608,14 @@ class AudioEngine(
             var utteranceEnergySum = 0f
             var utteranceEnergyCount = 0
             var ambientNoiseFloor = 0.010f
+            var lastVoiceActivityNotified = false
+
+            fun notifyVoiceActivity(active: Boolean) {
+                if (lastVoiceActivityNotified != active) {
+                    lastVoiceActivityNotified = active
+                    onUserVoiceActivityChanged(active)
+                }
+            }
 
             fun resetLocalVad() {
                 preRollBuffer.clear()
@@ -511,6 +627,7 @@ class AudioEngine(
                 bargeInStreak = 0
                 utteranceEnergySum = 0f
                 utteranceEnergyCount = 0
+                notifyVoiceActivity(false)
             }
 
             try {
@@ -529,8 +646,9 @@ class AudioEngine(
 
                     if (isMuted || focusPausedBySystem) {
                         resetLocalVad()
+                        consecutiveZeroFrames = 0
                         onAmplitude(0f)
-                        delay(80L)
+                        delay(70L)
                         continue
                     }
 
@@ -538,23 +656,75 @@ class AudioEngine(
                     if (read > 0) {
                         consecutiveReadErrors = 0
 
+                        // Studio DSP Pass 1: High-Pass DC Blocker + RMS energy measurement
+                        val processed = ByteArray(read)
                         var sumSq = 0.0
                         var samples = 0
+                        var peakAbs = 0
                         var i = 0
                         while (i + 1 < read) {
                             val lo = chunkBytes[i].toInt() and 0xFF
                             val hi = chunkBytes[i + 1].toInt()
-                            val sample = (hi shl 8) or lo
-                            sumSq += (sample * sample).toDouble()
+                            val rawSample = ((hi shl 8) or lo).toShort().toFloat()
+                            val hp = rawSample - prevInSample + 0.985f * prevOutSample
+                            prevInSample = rawSample
+                            prevOutSample = hp
+                            val clamped = hp.toInt().coerceIn(-32768, 32767)
+                            val absVal = if (clamped < 0) -clamped else clamped
+                            if (absVal > peakAbs) peakAbs = absVal
+                            sumSq += (clamped * clamped).toDouble()
+                            processed[i] = (clamped and 0xFF).toByte()
+                            processed[i + 1] = ((clamped shr 8) and 0xFF).toByte()
                             samples++
                             i += 2
                         }
                         val rms = if (samples > 0) sqrt(sumSq / samples) else 0.0
-                        val normAmp = (rms / 5200.0).toFloat().coerceIn(0f, 1f)
 
-                        // STRICT PLAYBACK-AWARE ECHO GATE:
-                        // While Suzy is playing audio OR within HAL + room echo decay tail,
-                        // NEVER buffer or stream speaker bleed to Gemini Live!
+                        // DEAD-MIC / ZERO-PCM HARDWARE SELF-HEALING WATCHDOG:
+                        // If OEM audio HAL delivers 35 consecutive all-zero frames (~1.4s), auto-cycle AudioSource!
+                        if (peakAbs == 0) {
+                            consecutiveZeroFrames++
+                            if (consecutiveZeroFrames >= 35 && selfHealAttempts < 2) {
+                                consecutiveZeroFrames = 0
+                                selfHealAttempts++
+                                sourceIndex = (sourceIndex + 1) % 3
+                                try { recorder.stop() } catch (_: Exception) {}
+                                try { recorder.release() } catch (_: Exception) {}
+                                val healed = createValidatedAudioRecord(sourceIndex)
+                                if (healed != null) {
+                                    recorder = healed.first
+                                    audioRecord = recorder
+                                    recorder.startRecording()
+                                    onMicSourceChanged("${healed.second} (Auto-Fixed)")
+                                }
+                                continue
+                            }
+                        } else {
+                            consecutiveZeroFrames = 0
+                        }
+
+                        // Soft-speech adaptive gain pre-amp (boosts quiet voices cleanly without clipping!)
+                        val boostGain = when {
+                            rms in 85.0..650.0 && peakAbs < 16000 -> 1.65f
+                            rms in 650.0..1500.0 && peakAbs < 22000 -> 1.30f
+                            else -> 1.0f
+                        }
+                        if (boostGain > 1.01f) {
+                            var j = 0
+                            while (j + 1 < read) {
+                                val lo = processed[j].toInt() and 0xFF
+                                val hi = processed[j + 1].toInt()
+                                val s = ((hi shl 8) or lo).toShort().toFloat()
+                                val boosted = (s * boostGain).toInt().coerceIn(-32768, 32767)
+                                processed[j] = (boosted and 0xFF).toByte()
+                                processed[j + 1] = ((boosted shr 8) and 0xFF).toByte()
+                                j += 2
+                            }
+                        }
+
+                        val normAmp = ((rms * boostGain) / 5000.0).toFloat().coerceIn(0f, 1f)
+
+                        // PLAYBACK-AWARE ECHO GATE + GEMINI-STYLE SMART BARGE-IN:
                         if (isEchoGateActive()) {
                             preRollBuffer.clear()
                             isUplinkOpenForUtterance = false
@@ -562,21 +732,28 @@ class AudioEngine(
                             voicedFramesStreak = 0
                             silentFramesSinceVoice = 0
                             pauseCallbackFiredForUtterance = false
+                            notifyVoiceActivity(false)
 
-                            val onBuiltInSpeaker = isUsingBuiltInSpeaker()
-                            if (onBuiltInSpeaker) {
-                                bargeInStreak = 0
-                            } else if (allowHeadsetBargeIn() && isPlaybackActiveNow()) {
-                                val doubleTalkThreshold = max(0.22f, ambientNoiseFloor * 3.2f).coerceAtMost(0.45f)
-                                if (normAmp >= doubleTalkThreshold) {
+                            if (allowHeadsetBargeIn() && isPlaybackActiveNow()) {
+                                val onBuiltInSpeaker = isUsingBuiltInSpeaker()
+                                val bargeThreshold = if (onBuiltInSpeaker) {
+                                    // Speakerphone double-talk protection: requires strong close-mic voice above speaker output
+                                    max(0.42f, currentPlaybackRms * 1.48f).coerceAtMost(0.68f)
+                                } else {
+                                    // Bluetooth / Wired headset / Earpiece: instant effortless barge-in
+                                    max(0.18f, ambientNoiseFloor * 3.0f).coerceAtMost(0.38f)
+                                }
+                                val requiredFrames = if (onBuiltInSpeaker) 5 else 3
+                                if (normAmp >= bargeThreshold) {
                                     bargeInStreak++
-                                    if (bargeInStreak >= 4) { // 160ms sustained user voice on headset/earpiece
+                                    if (bargeInStreak >= requiredFrames) {
                                         bargeInStreak = 0
                                         flushPlayback(immediateReopen = true)
                                         isUplinkOpenForUtterance = true
                                         isUserSpeakingNow = true
+                                        notifyVoiceActivity(true)
                                         onUserSpeechStart(normAmp)
-                                        onAudioChunk(chunkBytes.copyOf(read))
+                                        onAudioChunk(processed)
                                         onAmplitude(normAmp)
                                     }
                                 } else {
@@ -588,12 +765,11 @@ class AudioEngine(
                             continue
                         }
 
-                        // Echo gate is OPEN (Suzy is quiet & room echo decayed)
+                        // Echo gate is OPEN (Suzy is listening cleanly)
                         bargeInStreak = 0
-                        val frameCopy = chunkBytes.copyOf(read)
                         onAmplitude(normAmp)
 
-                        val speechThreshold = max(0.022f, ambientNoiseFloor * 2.10f).coerceIn(0.022f, 0.16f)
+                        val speechThreshold = max(0.020f, ambientNoiseFloor * 2.05f).coerceIn(0.020f, 0.15f)
 
                         if (normAmp >= speechThreshold) {
                             voicedFramesStreak++
@@ -603,16 +779,15 @@ class AudioEngine(
                             utteranceEnergyCount++
 
                             if (!isUplinkOpenForUtterance) {
-                                // Buffer while confirming 2 frames (80ms) of genuine speech
-                                preRollBuffer.addLast(frameCopy)
+                                preRollBuffer.addLast(processed)
                                 while (preRollBuffer.size > PRE_ROLL_FRAME_COUNT) preRollBuffer.removeFirst()
 
-                                if (voicedFramesStreak >= 2 || normAmp >= speechThreshold * 1.65f) {
+                                if (voicedFramesStreak >= 2 || normAmp >= speechThreshold * 1.60f) {
                                     isUplinkOpenForUtterance = true
                                     isUserSpeakingNow = true
+                                    notifyVoiceActivity(true)
                                     val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else normAmp
                                     onUserSpeechStart(avg)
-                                    // Flush complete 400ms pre-roll so the first syllable is crystal-clear
                                     while (preRollBuffer.isNotEmpty()) {
                                         onAudioChunk(preRollBuffer.removeFirst())
                                     }
@@ -620,41 +795,43 @@ class AudioEngine(
                             } else {
                                 if (!isUserSpeakingNow) {
                                     isUserSpeakingNow = true
+                                    notifyVoiceActivity(true)
                                     val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else normAmp
                                     onUserSpeechStart(avg)
                                 }
-                                onAudioChunk(frameCopy)
+                                onAudioChunk(processed)
                             }
                         } else {
                             voicedFramesStreak = 0
                             if (!isUplinkOpenForUtterance) {
-                                // Quiet room: adapt noise floor slowly and keep rolling 400ms pre-roll ONLY (send NOTHING!)
-                                ambientNoiseFloor = (ambientNoiseFloor * 0.96f + normAmp * 0.04f).coerceIn(0.005f, 0.065f)
-                                preRollBuffer.addLast(frameCopy)
+                                // Quiet room: adapt noise floor slowly and keep rolling 400ms pre-roll ONLY
+                                ambientNoiseFloor = (ambientNoiseFloor * 0.96f + normAmp * 0.04f).coerceIn(0.005f, 0.060f)
+                                preRollBuffer.addLast(processed)
                                 while (preRollBuffer.size > PRE_ROLL_FRAME_COUNT) preRollBuffer.removeFirst()
                             } else {
-                                // User just paused mid-turn or finished speaking:
-                                // Stream clean quiet tail so Gemini's server VAD closes naturally
+                                // User paused or finished speaking: stream clean quiet tail
                                 silentFramesSinceVoice++
-                                onAudioChunk(frameCopy)
+                                onAudioChunk(processed)
 
-                                // At ~720ms (18 frames), notify UI "Thinking..."
-                                if (!pauseCallbackFiredForUtterance && silentFramesSinceVoice >= 18) {
+                                // At ~680ms (17 frames), notify UI "Thinking..."
+                                if (!pauseCallbackFiredForUtterance && silentFramesSinceVoice >= 17) {
                                     pauseCallbackFiredForUtterance = true
                                     isUserSpeakingNow = false
+                                    notifyVoiceActivity(false)
                                     val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else 0f
                                     utteranceEnergySum = 0f
                                     utteranceEnergyCount = 0
                                     onUserSpeechPause(avg)
                                 }
 
-                                // At ~1040ms (26 frames), close uplink cleanly and send ONE audioStreamEnd
-                                if (silentFramesSinceVoice >= 28) {
+                                // At ~1000ms (25 frames), close uplink cleanly and send ONE audioStreamEnd
+                                if (silentFramesSinceVoice >= 25) {
                                     isUplinkOpenForUtterance = false
                                     isUserSpeakingNow = false
                                     silentFramesSinceVoice = 0
                                     pauseCallbackFiredForUtterance = false
                                     preRollBuffer.clear()
+                                    notifyVoiceActivity(false)
                                     onUserSpeechTurnEnded()
                                 }
                             }
@@ -674,6 +851,7 @@ class AudioEngine(
                 }
             } finally {
                 isRecording = false
+                notifyVoiceActivity(false)
                 try { recorder.stop() } catch (_: Exception) {}
                 try { recorder.release() } catch (_: Exception) {}
                 if (audioRecord === recorder) {
@@ -691,10 +869,12 @@ class AudioEngine(
         try { audioRecord?.stop() } catch (_: Exception) {}
         try { audioRecord?.release() } catch (_: Exception) {}
         audioRecord = null
+        activeRecordSessionId = AudioManager.AUDIO_SESSION_ID_GENERATE
         releaseHardwareAudioEffects()
     }
 
     fun startPlayback() {
+        registerRouteWatcherIfNeeded()
         ensurePlaybackTrackInitialized()
         if (playbackJob == null || playbackJob?.isActive != true) {
             val ch = Channel<Pair<Long, ByteArray>>(Channel.UNLIMITED)
@@ -747,12 +927,15 @@ class AudioEngine(
                     .setSampleRate(SAMPLE_RATE_OUT)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
-                val track = AudioTrack.Builder()
+                val builder = AudioTrack.Builder()
                     .setAudioAttributes(attrs)
                     .setAudioFormat(format)
                     .setBufferSizeInBytes(bufSize)
                     .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build()
+                if (activeRecordSessionId > 0) {
+                    builder.setSessionId(activeRecordSessionId)
+                }
+                val track = builder.build()
                 if (track.state == AudioTrack.STATE_INITIALIZED) {
                     track.play()
                     audioTrack = track
@@ -775,7 +958,6 @@ class AudioEngine(
             }
             val now = SystemClock.elapsedRealtime()
             val chunkMs = EchoGuardHelper.computePcmDurationMs(pcmBytes.size, SAMPLE_RATE_OUT)
-            // Keep monotonic drain deadline accurate with HAL latency
             playbackDrainEndTimeMs = max(now + HAL_OUTPUT_LATENCY_MS, playbackDrainEndTimeMs) + chunkMs
             track.write(pcmBytes, 0, pcmBytes.size)
         } catch (_: Exception) {
@@ -798,9 +980,6 @@ class AudioEngine(
         playbackAmpCallback?.invoke(amp)
     }
 
-    /**
-     * Non-blocking enqueue: returns immediately so OkHttp WebSocket thread NEVER stalls!
-     */
     fun playPcmChunk(pcmBytes: ByteArray, onAmplitude: (Float) -> Unit = {}) {
         if (pcmBytes.isEmpty()) return
         playbackAmpCallback = onAmplitude
@@ -826,7 +1005,7 @@ class AudioEngine(
         }
         queuedPlaybackBytes.set(0L)
         val now = SystemClock.elapsedRealtime()
-        playbackDrainEndTimeMs = if (immediateReopen) 0L else (now + 110L)
+        playbackDrainEndTimeMs = if (immediateReopen) 0L else (now + 90L)
         currentPlaybackRms = 0f
         vadResetRequested = true
         synchronized(playbackLock) {
@@ -848,6 +1027,8 @@ class AudioEngine(
         currentPlaybackRms = 0f
         queuedPlaybackBytes.set(0L)
         playbackAmpCallback = null
+        routeChangedCallback = null
+        unregisterRouteWatcher()
         stopRecordingOnly()
         try { playbackChannel?.close() } catch (_: Exception) {}
         playbackChannel = null
@@ -860,6 +1041,7 @@ class AudioEngine(
             try { audioTrack?.release() } catch (_: Exception) {}
             audioTrack = null
         }
+        stopBluetoothScoSafely()
         try {
             audioManager?.let { am ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

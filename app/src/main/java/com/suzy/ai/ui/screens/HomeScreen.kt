@@ -398,6 +398,10 @@ fun HomeScreen(
                         onSendMessage = onSendChatMessage,
                         onSpeakInGeminiVoice = onSpeakInGeminiVoice,
                         onSetDictationActive = onSetDictationActive,
+                        onGoLiveCall = {
+                            selectedTab = 0
+                            if (!isCallLive) onStartClick()
+                        },
                         onClearChat = onClearChat
                     )
                     2 -> CameraLiveScreen(
@@ -617,7 +621,7 @@ private fun OrbTab(
                             }
                         }
                         Text(
-                            text = if (isActive) "${settings.voiceName} • ${uiState.audioRouteLabel.uppercase()} • AEC SHIELD" else "${settings.voiceName} • ${settings.orbStyle.uppercase()} • ${memoryCount} MEM",
+                            text = if (isActive) "${settings.voiceName} • ${uiState.audioRouteLabel.uppercase()} • ${uiState.micSourceLabel.uppercase()}" else "${settings.voiceName} • ${settings.orbStyle.uppercase()} • ${memoryCount} MEM",
                             color = NeonCyan,
                             fontSize = 9.sp,
                             letterSpacing = 0.7.sp,
@@ -899,12 +903,26 @@ private fun OrbTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (isActive) {
-                    GlassCard(shape = CircleShape, accentBorder = if (uiState.isMuted) Color(0xFFEF4444) else NeonCyan) {
+                    GlassCard(
+                        shape = CircleShape,
+                        accentBorder = when {
+                            uiState.isMuted -> Color(0xFFEF4444)
+                            uiState.isUserVoiceDetected -> Color(0xFF34D399)
+                            else -> NeonCyan
+                        },
+                        modifier = if (uiState.isUserVoiceDetected && !uiState.isMuted)
+                            Modifier.border(2.dp, Color(0xFF34D399), CircleShape)
+                        else Modifier
+                    ) {
                         IconButton(onClick = onToggleMute, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 imageVector = if (uiState.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
                                 contentDescription = "Mute",
-                                tint = if (uiState.isMuted) Color(0xFFEF4444) else TextPrimary
+                                tint = when {
+                                    uiState.isMuted -> Color(0xFFEF4444)
+                                    uiState.isUserVoiceDetected -> Color(0xFF34D399)
+                                    else -> TextPrimary
+                                }
                             )
                         }
                     }
