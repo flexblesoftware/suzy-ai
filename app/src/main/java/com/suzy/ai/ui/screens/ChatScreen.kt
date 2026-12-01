@@ -202,9 +202,9 @@ fun ChatScreen(
                 stopDictationCleanly(notifyParent = true)
             }
             override fun onPartialResults(partialResults: Bundle?) {
-                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_PARTIAL_RESULTS)?.firstOrNull().orEmpty()
+                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 if (partial.isNotBlank()) {
-                    dictationStatus = "Hearing: "$partial""
+                    dictationStatus = "Hearing: $partial"
                 }
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
