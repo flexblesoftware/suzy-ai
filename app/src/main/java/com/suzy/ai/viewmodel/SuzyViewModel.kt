@@ -1348,7 +1348,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 audioEngine.playUiChime(true)
                 audioEngine.startPlayback()
                 viewModelScope.launch {
-                    delay(380L) // Safe hardware mic + chime settle window
+                    delay(220L) // Safe hardware mic + chime settle window
                     if (gen != sessionGeneration) return@launch
                     audioEngine.startRecording(
                         allowHeadsetBargeIn = { targetSettings.bargeInEnabled },
@@ -1413,7 +1413,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                                 }
                                 thinkingWatchdogJob?.cancel()
                                 thinkingWatchdogJob = viewModelScope.launch {
-                                    delay(6000L)
+                                    delay(3500L)
                                     if (gen == sessionGeneration && _uiState.value.state == SuzyState.THINKING) {
                                         _uiState.update {
                                             it.copy(state = SuzyState.LISTENING, statusText = "$activeName is listening...", amplitude = 0.04f)

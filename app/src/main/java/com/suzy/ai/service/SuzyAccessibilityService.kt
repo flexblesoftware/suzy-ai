@@ -269,7 +269,7 @@ class SuzyAccessibilityService : AccessibilityService() {
             keywords: List<String>,
             labelForLog: String,
             maxAttempts: Int = 4,
-            intervalMs: Long = 900L,
+            intervalMs: Long = 650L,
             expectedPackageKeyword: String? = null
         ): Boolean {
             val svc = instance ?: return false

@@ -41,7 +41,7 @@ class AudioEngine(
     companion object {
         const val SAMPLE_RATE_IN = 16000
         const val SAMPLE_RATE_OUT = 24000
-        private const val HAL_OUTPUT_LATENCY_MS = 180L
+        private const val HAL_OUTPUT_LATENCY_MS = 120L
         private const val PRE_ROLL_FRAME_COUNT = 10 // 10 x 40ms = 400ms pre-roll (zero first-word clipping)
     }
 
@@ -788,7 +788,7 @@ class AudioEngine(
                             } else {
                                 silentFramesSinceVoice++
                                 // Only mark UI "Thinking..." after a full ~2.2s (55 frames) real pause following genuine speech
-                                if (!pauseCallbackFiredForUtterance && silentFramesSinceVoice >= 28) {
+                                if (!pauseCallbackFiredForUtterance && silentFramesSinceVoice >= 12) {
                                     pauseCallbackFiredForUtterance = true
                                     isUplinkOpenForUtterance = false
                                     isUserSpeakingNow = false
@@ -881,7 +881,7 @@ class AudioEngine(
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
-            val bufSize = max(minBuf * 3, 16384)
+            val bufSize = max(minBuf * 2, 8192)
             return try {
                 val attrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
