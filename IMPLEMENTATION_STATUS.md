@@ -1,10 +1,8 @@
-# Implementation Status — Suzy AI v15.0 (Real Gemini Live Screen Share + Live Camera Bottom Tab)
+# Implementation Status — Suzy AI v15.1 (Permanent Zero-Repeat Voice & Vision Fix)
 
-- **Fixed Gemini Live Video Protocol (`GeminiLiveClient.kt`):**
-  - Replaced deprecated `realtimeInput.mediaChunks` with official `realtimeInput.video` (`mimeType: "image/jpeg"`, `data: base64`) so Gemini Live actually sees streamed screen and camera frames alongside `realtimeInput.audio`.
-  - Added `sendImageWithPrompt()` for instant 1-tap visual Q&A (`ASK WHAT YOU SEE` / `SCAN SCREEN`).
-- **Real Full-Screen MediaProjection Capture (`ScreenCaptureService.kt` + `MainActivity.kt`):**
-  - Added official Android `MediaProjection` + `VirtualDisplay` + `ImageReader` Foreground Service (`foregroundServiceType="mediaProjection"`), streaming sharp 768px JPEG frames of the entire mobile screen at ~1 FPS directly to Gemini Live — plus instant frame push the moment you start speaking (`onUserSpeechStart`).
-- **Dedicated `CAMERA` Bottom Navigation Tab (`CameraLiveScreen.kt` + `HomeScreen.kt`):**
-  - Added `CAMERA` tab right in the floating bottom navigation bar (`ORB • CHAT • CAMERA • PERSONAS • MEMORY • HUB`).
-  - Built native `Camera2` + `TextureView` live viewfinder with Front/Back flip, Flash toggle, 1-FPS live streaming to Gemini Live, built-in Live Call controls, waveform, captions, and 1-tap `ASK WHAT YOU SEE`.
+- **Root Cause 1 Fixed (`SuzyViewModel.kt`):** Removed `liveClient.sendAudioStreamEnd()` from `onAudioOutput` (which was flushing trailing mic audio AFTER Gemini already began replying and forcing a 2nd duplicate turn). `audioStreamEnd` is now sent ONLY ONCE when the user finishes speaking (`onUserSpeechTurnEnded`) and Gemini has not yet replied.
+- **Root Cause 2 Fixed (`AudioEngine.kt`):** Replaced synchronous blocking `AudioTrack.write()` on OkHttp's WebSocket thread with a dedicated non-blocking `Channel<Pair<Long, ByteArray>>` playback queue + accurate `queuedPlaybackBytes` + 220ms HAL latency tracking.
+- **Root Cause 3 Fixed (`AudioEngine.kt`):** Added a 400ms Pre-Roll Ring Buffer Speech-Gated Uplink so zero idle room/fan noise ever streams to Gemini between turns, while preserving 100% of the user's first syllable on speech start.
+- **Root Cause 4 Fixed (`SuzyViewModel.kt` + `EchoGuardHelper.kt`):** Added strict `awaitingAiReplyForTurn` turn-ownership gating (dropping unprompted phantom duplicate turns) plus real-time `isIntraTurnSelfRepetition` & `isImmediateDuplicateTurn` protection.
+- **Root Cause 5 Fixed (`GeminiLiveClient.kt`):** Set `thinkingBudget = 0` on Gemini 2.5 native-audio Live sessions, filtered out `thought: true` parts from captions, and evicted OkHttp dispatcher/connection pool cleanly on disconnect.
+- **Root Cause 6 Fixed (`SuzyViewModel.kt`):** Restricted `realtimeInput.video` screen/camera frames to `LISTENING` state only (throttled & hash-deduplicated), blocked `CallAnnouncerService` voice overlap during active Live Calls, and debounced `startSession()`.

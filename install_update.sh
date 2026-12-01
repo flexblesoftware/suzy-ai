@@ -20,9 +20,9 @@ rm -f app/src/main/java/com/suzy/ai/ui/screens/DiceAndCoinScreen.kt \
       app/src/main/java/com/suzy/ai/ui/screens/FocusTimerScreen.kt
 echo "[2/5] Patching AndroidManifest.xml..."
 python3 patch_manifest_and_push.py
-echo "[3/5] Staging Suzy AI v15.0 Real MediaProjection Screen Share + Live Camera Tab..."
+echo "[3/5] Staging Suzy AI v15.1 Permanent Zero-Repeat & Audio Queue Fix..."
 git add -A
-git commit -m "Suzy AI v15.0: Real MediaProjection 1-FPS Screen Share, Live Camera Bottom Tab & Gemini Live realtimeInput.video Fix" || true
+git commit -m "Suzy AI v15.1: Permanent fix for 2x repetition bug (remove audioStreamEnd in onAudioOutput, non-blocking AudioTrack queue, 400ms pre-roll speech gate, strict turn lock & thinkingBudget=0)" || true
 echo "[4/5] Pushing to GitHub..."
 git push
 echo "[5/5] Watching GitHub Actions Cloud Build..."

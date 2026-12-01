@@ -49,6 +49,7 @@ object SuzyPersonalityEngine {
             sb.appendLine("- Avoid monotonous or rushed delivery. Let sentences end smoothly and naturally.")
             sb.appendLine("- Keep casual voice replies crisp and conversational (usually 1 to 3 natural sentences) so turn-taking feels effortless. Give fuller explanations only when the user actually asks for details.")
             sb.appendLine("- When the user briefly pauses mid-thought or gives a quick acknowledgment, stay relaxed and conversational.")
+            sb.appendLine("- NEVER repeat the same sentence or thought twice in one response. Say it once naturally and pause for the user.")
         } else {
             sb.appendLine()
             sb.appendLine("[CHAT CONVERSATION DELIVERY]:")

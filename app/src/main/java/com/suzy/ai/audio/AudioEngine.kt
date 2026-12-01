@@ -22,9 +22,12 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -35,6 +38,8 @@ class AudioEngine(
     companion object {
         const val SAMPLE_RATE_IN = 16000
         const val SAMPLE_RATE_OUT = 24000
+        private const val HAL_OUTPUT_LATENCY_MS = 220L
+        private const val PRE_ROLL_FRAME_COUNT = 10 // 10 x 40ms = 400ms pre-roll (zero first-word clipping)
     }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -76,6 +81,15 @@ class AudioEngine(
 
     @Volatile
     private var vadResetRequested: Boolean = false
+
+    @Volatile
+    private var playbackEpoch: Long = 0L
+
+    private val queuedPlaybackBytes = AtomicLong(0L)
+    private var playbackChannel: Channel<Pair<Long, ByteArray>>? = null
+    private var playbackJob: Job? = null
+    @Volatile
+    private var playbackAmpCallback: ((Float) -> Unit)? = null
 
     private var recordJob: Job? = null
     private var audioRecord: AudioRecord? = null
@@ -172,7 +186,7 @@ class AudioEngine(
     }
 
     fun isPlaybackActiveNow(): Boolean {
-        return SystemClock.elapsedRealtime() < playbackDrainEndTimeMs
+        return queuedPlaybackBytes.get() > 0L || SystemClock.elapsedRealtime() < playbackDrainEndTimeMs
     }
 
     fun echoTailGuardMs(): Long {
@@ -185,12 +199,16 @@ class AudioEngine(
 
     fun isEchoGateActive(): Boolean {
         val now = SystemClock.elapsedRealtime()
-        return now < (playbackDrainEndTimeMs + echoTailGuardMs()) || now < chimeSuppressUntilMs
+        val pendingMs = EchoGuardHelper.computePcmDurationMs(queuedPlaybackBytes.get().toInt().coerceAtLeast(0), SAMPLE_RATE_OUT)
+        val effectiveDrainEnd = max(playbackDrainEndTimeMs, now + pendingMs)
+        return now < (effectiveDrainEnd + echoTailGuardMs()) || now < chimeSuppressUntilMs
     }
 
     fun remainingEchoGateMs(): Long {
         val now = SystemClock.elapsedRealtime()
-        val gateUntil = max(playbackDrainEndTimeMs + echoTailGuardMs(), chimeSuppressUntilMs)
+        val pendingMs = EchoGuardHelper.computePcmDurationMs(queuedPlaybackBytes.get().toInt().coerceAtLeast(0), SAMPLE_RATE_OUT)
+        val effectiveDrainEnd = max(playbackDrainEndTimeMs, now + pendingMs)
+        val gateUntil = max(effectiveDrainEnd + echoTailGuardMs(), chimeSuppressUntilMs)
         return (gateUntil - now).coerceAtLeast(0L)
     }
 
@@ -247,10 +265,6 @@ class AudioEngine(
         }
     }
 
-    /**
-     * Configures Android voice communication mode & output routing BEFORE AudioRecord/AudioTrack
-     * initialization so the OEM HAL properly activates hardware Acoustic Echo Cancellation (AEC).
-     */
     fun configureVoiceCommunicationRouting(speakerEnabled: Boolean) {
         preferSpeakerphone = speakerEnabled
         val am = audioManager ?: return
@@ -299,22 +313,21 @@ class AudioEngine(
     }
 
     fun playMicToggleSound(isMicOn: Boolean) {
-        // Gate mic briefly while chime plays so the chime tone never leaks into Gemini Live
-        chimeSuppressUntilMs = max(chimeSuppressUntilMs, SystemClock.elapsedRealtime() + 360L)
+        chimeSuppressUntilMs = max(chimeSuppressUntilMs, SystemClock.elapsedRealtime() + 450L)
         scope.launch(Dispatchers.IO) {
             var tg: ToneGenerator? = null
             try {
-                tg = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 72)
+                tg = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 68)
                 if (isMicOn) {
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 85)
-                    delay(95L)
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 110)
-                    delay(125L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 80)
+                    delay(90L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 100)
+                    delay(120L)
                 } else {
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 85)
-                    delay(95L)
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 110)
-                    delay(125L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 80)
+                    delay(90L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 100)
+                    delay(120L)
                 }
             } catch (_: Exception) {
             } finally {
@@ -330,8 +343,6 @@ class AudioEngine(
     @SuppressLint("MissingPermission")
     private fun createValidatedAudioRecord(): AudioRecord? {
         if (!hasRecordPermission()) return null
-
-        // Ensure voice-communication mode is active BEFORE creating AudioRecord for HW AEC
         try {
             audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
         } catch (_: Exception) {
@@ -430,6 +441,7 @@ class AudioEngine(
         onError: (String) -> Unit = {},
         onUserSpeechStart: (avgEnergy: Float) -> Unit = {},
         onUserSpeechPause: (avgEnergy: Float) -> Unit = {},
+        onUserSpeechTurnEnded: () -> Unit = {},
         allowHeadsetBargeIn: () -> Boolean = { true }
     ) {
         if (!hasRecordPermission()) {
@@ -453,14 +465,32 @@ class AudioEngine(
             val chunkBytes = ByteArray(1280) // 40ms frame at 16kHz 16-bit mono
             var consecutiveReadErrors = 0
 
-            // Playback-aware VAD + adaptive ambient noise floor
+            // Speech-Gated Pre-Roll Uplink State Machine:
+            // - Prevents idle room/fan noise from EVER triggering phantom duplicate Gemini turns
+            // - Preserves 100% of user's first syllable via 400ms ring buffer pre-roll
+            // - Sends a clean quiet tail (1040ms) then fires onUserSpeechTurnEnded() ONCE
+            val preRollBuffer = ArrayDeque<ByteArray>(PRE_ROLL_FRAME_COUNT + 2)
+            var isUplinkOpenForUtterance = false
             var isUserSpeakingNow = false
             var voicedFramesStreak = 0
-            var silentFramesStreak = 0
+            var silentFramesSinceVoice = 0
+            var pauseCallbackFiredForUtterance = false
             var bargeInStreak = 0
             var utteranceEnergySum = 0f
             var utteranceEnergyCount = 0
             var ambientNoiseFloor = 0.025f
+
+            fun resetLocalVad() {
+                preRollBuffer.clear()
+                isUplinkOpenForUtterance = false
+                isUserSpeakingNow = false
+                voicedFramesStreak = 0
+                silentFramesSinceVoice = 0
+                pauseCallbackFiredForUtterance = false
+                bargeInStreak = 0
+                utteranceEnergySum = 0f
+                utteranceEnergyCount = 0
+            }
 
             try {
                 recorder.startRecording()
@@ -473,19 +503,11 @@ class AudioEngine(
                 while (isActive && isRecording) {
                     if (vadResetRequested) {
                         vadResetRequested = false
-                        isUserSpeakingNow = false
-                        voicedFramesStreak = 0
-                        silentFramesStreak = 0
-                        bargeInStreak = 0
-                        utteranceEnergySum = 0f
-                        utteranceEnergyCount = 0
+                        resetLocalVad()
                     }
 
                     if (isMuted || focusPausedBySystem) {
-                        isUserSpeakingNow = false
-                        voicedFramesStreak = 0
-                        silentFramesStreak = 0
-                        bargeInStreak = 0
+                        resetLocalVad()
                         onAmplitude(0f)
                         delay(80L)
                         continue
@@ -509,28 +531,28 @@ class AudioEngine(
                         val rms = if (samples > 0) sqrt(sumSq / samples) else 0.0
                         val normAmp = (rms / 7200.0).toFloat().coerceIn(0f, 1f)
 
-                        // PLAYBACK-AWARE ECHO GATE:
-                        // While Suzy's speaker is playing audio OR within the post-playback echo tail,
-                        // NEVER loop speaker audio back to Gemini Live!
+                        // STRICT PLAYBACK-AWARE ECHO GATE:
+                        // While Suzy is playing audio OR within HAL + room echo decay tail,
+                        // NEVER buffer or stream speaker bleed to Gemini Live!
                         if (isEchoGateActive()) {
+                            preRollBuffer.clear()
+                            isUplinkOpenForUtterance = false
                             isUserSpeakingNow = false
                             voicedFramesStreak = 0
-                            silentFramesStreak = 0
+                            silentFramesSinceVoice = 0
+                            pauseCallbackFiredForUtterance = false
 
                             val onBuiltInSpeaker = isUsingBuiltInSpeaker()
                             if (onBuiltInSpeaker) {
-                                // Built-in speakerphone: strict zero-loopback echo gate.
-                                // Drop mic frames completely while speaker is active or echoing in room.
                                 bargeInStreak = 0
                             } else if (allowHeadsetBargeIn() && isPlaybackActiveNow()) {
-                                // Headset / Bluetooth / Earpiece (near-zero acoustic coupling):
-                                // Allow genuine voice barge-in above adaptive double-talk threshold.
-                                val doubleTalkThreshold = max(0.20f, ambientNoiseFloor * 3.0f).coerceAtMost(0.45f)
+                                val doubleTalkThreshold = max(0.22f, ambientNoiseFloor * 3.2f).coerceAtMost(0.45f)
                                 if (normAmp >= doubleTalkThreshold) {
                                     bargeInStreak++
                                     if (bargeInStreak >= 4) { // 160ms sustained user voice on headset/earpiece
                                         bargeInStreak = 0
-                                        flushPlayback()
+                                        flushPlayback(immediateReopen = true)
+                                        isUplinkOpenForUtterance = true
                                         isUserSpeakingNow = true
                                         onUserSpeechStart(normAmp)
                                         onAudioChunk(chunkBytes.copyOf(read))
@@ -545,36 +567,74 @@ class AudioEngine(
                             continue
                         }
 
-                        // Echo gate is OPEN (Suzy is silent & room echo has decayed) —
-                        // stream clean AEC+NS+AGC user audio to Gemini Live.
+                        // Echo gate is OPEN (Suzy is quiet & room echo decayed)
                         bargeInStreak = 0
-                        onAudioChunk(chunkBytes.copyOf(read))
+                        val frameCopy = chunkBytes.copyOf(read)
                         onAmplitude(normAmp)
 
-                        val speechThreshold = max(0.085f, ambientNoiseFloor * 2.4f).coerceIn(0.085f, 0.28f)
+                        val speechThreshold = max(0.060f, ambientNoiseFloor * 2.35f).coerceIn(0.060f, 0.26f)
+
                         if (normAmp >= speechThreshold) {
                             voicedFramesStreak++
-                            silentFramesStreak = 0
+                            silentFramesSinceVoice = 0
+                            pauseCallbackFiredForUtterance = false
                             utteranceEnergySum += normAmp
                             utteranceEnergyCount++
-                            if (!isUserSpeakingNow && voicedFramesStreak >= 4) { // 160ms sustained voice
-                                isUserSpeakingNow = true
-                                val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else normAmp
-                                onUserSpeechStart(avg)
+
+                            if (!isUplinkOpenForUtterance) {
+                                // Buffer while confirming 2 frames (80ms) of genuine speech
+                                preRollBuffer.addLast(frameCopy)
+                                while (preRollBuffer.size > PRE_ROLL_FRAME_COUNT) preRollBuffer.removeFirst()
+
+                                if (voicedFramesStreak >= 2) {
+                                    isUplinkOpenForUtterance = true
+                                    isUserSpeakingNow = true
+                                    val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else normAmp
+                                    onUserSpeechStart(avg)
+                                    // Flush complete 400ms pre-roll so the first syllable is crystal-clear
+                                    while (preRollBuffer.isNotEmpty()) {
+                                        onAudioChunk(preRollBuffer.removeFirst())
+                                    }
+                                }
+                            } else {
+                                if (!isUserSpeakingNow) {
+                                    isUserSpeakingNow = true
+                                    val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else normAmp
+                                    onUserSpeechStart(avg)
+                                }
+                                onAudioChunk(frameCopy)
                             }
                         } else {
-                            // Slowly track quiet room ambient noise floor
-                            ambientNoiseFloor = (ambientNoiseFloor * 0.96f + normAmp * 0.04f).coerceIn(0.01f, 0.12f)
                             voicedFramesStreak = 0
-                            if (isUserSpeakingNow) {
-                                silentFramesStreak++
-                                if (silentFramesStreak >= 18) { // ~720ms natural pause
+                            if (!isUplinkOpenForUtterance) {
+                                // Quiet room: adapt noise floor slowly and keep rolling 400ms pre-roll ONLY (send NOTHING!)
+                                ambientNoiseFloor = (ambientNoiseFloor * 0.96f + normAmp * 0.04f).coerceIn(0.01f, 0.12f)
+                                preRollBuffer.addLast(frameCopy)
+                                while (preRollBuffer.size > PRE_ROLL_FRAME_COUNT) preRollBuffer.removeFirst()
+                            } else {
+                                // User just paused mid-turn or finished speaking:
+                                // Stream clean quiet tail so Gemini's server VAD closes naturally
+                                silentFramesSinceVoice++
+                                onAudioChunk(frameCopy)
+
+                                // At ~720ms (18 frames), notify UI "Thinking..."
+                                if (!pauseCallbackFiredForUtterance && silentFramesSinceVoice >= 18) {
+                                    pauseCallbackFiredForUtterance = true
                                     isUserSpeakingNow = false
-                                    silentFramesStreak = 0
                                     val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else 0f
                                     utteranceEnergySum = 0f
                                     utteranceEnergyCount = 0
                                     onUserSpeechPause(avg)
+                                }
+
+                                // At ~1040ms (26 frames), close uplink cleanly and send ONE audioStreamEnd
+                                if (silentFramesSinceVoice >= 26) {
+                                    isUplinkOpenForUtterance = false
+                                    isUserSpeakingNow = false
+                                    silentFramesSinceVoice = 0
+                                    pauseCallbackFiredForUtterance = false
+                                    preRollBuffer.clear()
+                                    onUserSpeechTurnEnded()
                                 }
                             }
                         }
@@ -614,6 +674,24 @@ class AudioEngine(
     }
 
     fun startPlayback() {
+        ensurePlaybackTrackInitialized()
+        if (playbackJob == null || playbackJob?.isActive != true) {
+            val ch = Channel<Pair<Long, ByteArray>>(Channel.UNLIMITED)
+            playbackChannel = ch
+            playbackJob = scope.launch(Dispatchers.IO) {
+                for ((epoch, pcm) in ch) {
+                    if (epoch != playbackEpoch) {
+                        queuedPlaybackBytes.addAndGet(-pcm.size.toLong()).coerceAtLeast(0L)
+                        continue
+                    }
+                    writePcmToTrackBlocking(pcm)
+                    queuedPlaybackBytes.addAndGet(-pcm.size.toLong()).coerceAtLeast(0L)
+                }
+            }
+        }
+    }
+
+    private fun ensurePlaybackTrackInitialized(): AudioTrack? {
         synchronized(playbackLock) {
             if (audioTrack != null && audioTrack?.state == AudioTrack.STATE_INITIALIZED) {
                 try {
@@ -622,7 +700,7 @@ class AudioEngine(
                     }
                 } catch (_: Exception) {
                 }
-                return
+                return audioTrack
             }
             try { audioTrack?.release() } catch (_: Exception) {}
             audioTrack = null
@@ -638,7 +716,7 @@ class AudioEngine(
                 AudioFormat.ENCODING_PCM_16BIT
             )
             val bufSize = max(minBuf * 2, 8192)
-            try {
+            return try {
                 val attrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -657,34 +735,29 @@ class AudioEngine(
                 if (track.state == AudioTrack.STATE_INITIALIZED) {
                     track.play()
                     audioTrack = track
+                    track
                 } else {
                     track.release()
+                    null
                 }
             } catch (_: Exception) {
+                null
             }
         }
     }
 
-    fun playPcmChunk(pcmBytes: ByteArray, onAmplitude: (Float) -> Unit = {}) {
-        if (pcmBytes.isEmpty()) return
-
-        // Advance monotonic playback drain deadline FIRST so echo gate closes immediately
-        val now = SystemClock.elapsedRealtime()
-        val chunkMs = EchoGuardHelper.computePcmDurationMs(pcmBytes.size, SAMPLE_RATE_OUT)
-        playbackDrainEndTimeMs = max(now, playbackDrainEndTimeMs) + chunkMs
-
-        synchronized(playbackLock) {
-            if (audioTrack == null || audioTrack?.state != AudioTrack.STATE_INITIALIZED) {
-                startPlayback()
+    private fun writePcmToTrackBlocking(pcmBytes: ByteArray) {
+        val track = ensurePlaybackTrackInitialized() ?: return
+        try {
+            if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                track.play()
             }
-            val track = audioTrack ?: return
-            try {
-                if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                    track.play()
-                }
-                track.write(pcmBytes, 0, pcmBytes.size)
-            } catch (_: Exception) {
-            }
+            val now = SystemClock.elapsedRealtime()
+            val chunkMs = EchoGuardHelper.computePcmDurationMs(pcmBytes.size, SAMPLE_RATE_OUT)
+            // Keep monotonic drain deadline accurate with HAL latency
+            playbackDrainEndTimeMs = max(now + HAL_OUTPUT_LATENCY_MS, playbackDrainEndTimeMs) + chunkMs
+            track.write(pcmBytes, 0, pcmBytes.size)
+        } catch (_: Exception) {
         }
 
         var sumSq = 0.0
@@ -701,13 +774,40 @@ class AudioEngine(
         val rms = if (samples > 0) sqrt(sumSq / samples) else 0.0
         val amp = (rms / 8200.0).toFloat().coerceIn(0f, 1f)
         currentPlaybackRms = currentPlaybackRms * 0.65f + amp * 0.35f
-        onAmplitude(amp)
+        playbackAmpCallback?.invoke(amp)
     }
 
-    fun flushPlayback() {
+    /**
+     * Non-blocking enqueue: returns immediately so OkHttp WebSocket thread NEVER stalls!
+     */
+    fun playPcmChunk(pcmBytes: ByteArray, onAmplitude: (Float) -> Unit = {}) {
+        if (pcmBytes.isEmpty()) return
+        playbackAmpCallback = onAmplitude
+
         val now = SystemClock.elapsedRealtime()
-        playbackDrainEndTimeMs = now + 90L // Short hardware flush settle window
+        val chunkMs = EchoGuardHelper.computePcmDurationMs(pcmBytes.size, SAMPLE_RATE_OUT)
+        playbackDrainEndTimeMs = max(now + HAL_OUTPUT_LATENCY_MS, playbackDrainEndTimeMs) + chunkMs
+
+        if (playbackChannel == null || playbackJob?.isActive != true) {
+            startPlayback()
+        }
+        queuedPlaybackBytes.addAndGet(pcmBytes.size.toLong())
+        playbackChannel?.trySend(playbackEpoch to pcmBytes)
+    }
+
+    fun flushPlayback(immediateReopen: Boolean = false) {
+        playbackEpoch++
+        val ch = playbackChannel
+        if (ch != null) {
+            while (ch.tryReceive().isSuccess) {
+                // Discard all stale queued chunks immediately
+            }
+        }
+        queuedPlaybackBytes.set(0L)
+        val now = SystemClock.elapsedRealtime()
+        playbackDrainEndTimeMs = if (immediateReopen) 0L else (now + 110L)
         currentPlaybackRms = 0f
+        vadResetRequested = true
         synchronized(playbackLock) {
             val track = audioTrack ?: return
             try {
@@ -720,10 +820,17 @@ class AudioEngine(
     }
 
     fun releaseAll() {
+        playbackEpoch++
         playbackDrainEndTimeMs = 0L
         chimeSuppressUntilMs = 0L
         currentPlaybackRms = 0f
+        queuedPlaybackBytes.set(0L)
+        playbackAmpCallback = null
         stopRecordingOnly()
+        try { playbackChannel?.close() } catch (_: Exception) {}
+        playbackChannel = null
+        playbackJob?.cancel()
+        playbackJob = null
         synchronized(playbackLock) {
             try { audioTrack?.pause() } catch (_: Exception) {}
             try { audioTrack?.flush() } catch (_: Exception) {}

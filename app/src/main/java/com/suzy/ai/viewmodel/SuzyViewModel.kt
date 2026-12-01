@@ -276,10 +276,15 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     private var reconnectJob: Job? = null
     private var thinkingWatchdogJob: Job? = null
     private var turnDrainJob: Job? = null
-    @Volatile private var sentStreamEndForTurn: Boolean = false
+    @Volatile private var awaitingAiReplyForTurn: Boolean = false
+    @Volatile private var receivedAudioInCurrentTurn: Boolean = false
+    @Volatile private var suppressedDuplicateTurnActive: Boolean = false
     @Volatile private var lastAiSpokenOutput: String = ""
     @Volatile private var lastAiPlaybackFinishedAtMs: Long = 0L
     @Volatile private var latestCameraFrameB64: String? = null
+    @Volatile private var lastVideoFrameHash: Int = 0
+    @Volatile private var lastVideoFrameSentAtMs: Long = 0L
+    @Volatile private var lastStartSessionMs: Long = 0L
     @Volatile private var reconnectAttempts: Int = 0
     @Volatile private var lastAvgVoiceEnergy: Float = 0f
     @Volatile private var currentEmotionSignal = SuzyEmotionEngine.buildSignal(UserEmotion.NEUTRAL)
@@ -293,8 +298,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     init {
         CallServiceBridge.onToggleMuteRequested = { toggleMute() }
         ScreenCaptureBridge.onFreshScreenFrame = { jpegB64 ->
-            if (isSessionActive() && _uiState.value.isScreenVisionActive && !_uiState.value.isCameraVisionActive) {
-                liveClient?.sendImageFrame(jpegB64)
+            if (_uiState.value.state == SuzyState.LISTENING && !audioEngine.isEchoGateActive() && _uiState.value.isScreenVisionActive && !_uiState.value.isCameraVisionActive) {
+                sendVideoFrameThrottled(jpegB64)
             }
         }
         ScreenCaptureBridge.onScreenShareStoppedBySystem = {
@@ -338,6 +343,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         AnnouncerStateBridge.onInjectPromptIntoActiveLiveSession = { prompt ->
             val client = liveClient
             if (isSessionActive() && client != null && AnnouncerStateBridge.audioBlockReason != AudioBlockReason.PHONE_CALL_ACTIVE) {
+                armTurnForAiReply()
                 audioEngine.flushPlayback()
                 client.sendReactionPrompt(prompt)
                 refreshGuardAndPermissions()
@@ -501,16 +507,26 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         }
     }
 
+    private fun sendVideoFrameThrottled(jpegBase64: String, force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        val h = jpegBase64.hashCode()
+        if (!force && (now - lastVideoFrameSentAtMs < 1150L || h == lastVideoFrameHash)) return
+        lastVideoFrameHash = h
+        lastVideoFrameSentAtMs = now
+        liveClient?.sendImageFrame(jpegBase64)
+    }
+
     fun onCameraFrameCaptured(jpegBase64: String) {
         latestCameraFrameB64 = jpegBase64
-        if (isSessionActive() && _uiState.value.isCameraVisionActive) {
-            liveClient?.sendImageFrame(jpegBase64)
+        if (_uiState.value.state == SuzyState.LISTENING && !audioEngine.isEchoGateActive() && _uiState.value.isCameraVisionActive) {
+            sendVideoFrameThrottled(jpegBase64)
         }
     }
 
     fun askAboutCameraFrameNow(jpegBase64: String) {
         latestCameraFrameB64 = jpegBase64
         if (isSessionActive()) {
+            armTurnForAiReply()
             audioEngine.flushPlayback()
             liveClient?.sendImageWithPrompt(
                 jpegBase64 = jpegBase64,
@@ -536,6 +552,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 ?: SuzyAccessibilityService.captureScreenJpegBase64()
             _uiState.update { it.copy(latestScreenSummary = screenDump) }
             if (isSessionActive()) {
+                armTurnForAiReply()
                 audioEngine.flushPlayback()
                 if (!jpegB64.isNullOrBlank()) {
                     liveClient?.sendImageWithPrompt(
@@ -564,21 +581,21 @@ $screenDump",
         liveScreenVisionJob?.cancel()
         liveScreenVisionJob = viewModelScope.launch {
             while (isActive && _uiState.value.isScreenVisionActive && isSessionActive()) {
-                if (!_uiState.value.isCameraVisionActive) {
+                if (!_uiState.value.isCameraVisionActive && _uiState.value.state == SuzyState.LISTENING && !audioEngine.isEchoGateActive()) {
                     val mpFrame = ScreenCaptureBridge.latestScreenJpegBase64
                     if (ScreenCaptureBridge.isScreenSharing.value && !mpFrame.isNullOrBlank()) {
                         val ageMs = SystemClock.elapsedRealtime() - ScreenCaptureBridge.lastFrameTimestampMs
-                        if (ageMs >= 1100L) {
-                            liveClient?.sendImageFrame(mpFrame)
+                        if (ageMs >= 1300L) {
+                            sendVideoFrameThrottled(mpFrame)
                         }
                     } else {
                         val jpegB64 = SuzyAccessibilityService.captureScreenJpegBase64()
                         if (!jpegB64.isNullOrBlank()) {
-                            liveClient?.sendImageFrame(jpegB64)
+                            sendVideoFrameThrottled(jpegB64)
                         }
                     }
                 }
-                delay(1150L)
+                delay(1250L)
             }
         }
     }
@@ -871,7 +888,14 @@ $screenDump",
         }
     }
 
+    private fun armTurnForAiReply() {
+        awaitingAiReplyForTurn = true
+        receivedAudioInCurrentTurn = false
+        suppressedDuplicateTurnActive = false
+    }
+
     fun speakTextInGeminiVoice(textToSpeak: String) {
+        if (isSessionActive()) return
         val personaName = settings.value.activePersonaName
         CallAnnouncerService.triggerGeminiVoiceAlert(
             context = appContext,
@@ -1220,7 +1244,9 @@ $screenDump",
                     startLiveCallScreenVisionLoop()
                 }
                 audioEngine.isMuted = false
-                sentStreamEndForTurn = false
+                awaitingAiReplyForTurn = false
+                receivedAudioInCurrentTurn = false
+                suppressedDuplicateTurnActive = false
                 audioEngine.configureVoiceCommunicationRouting(_uiState.value.isSpeakerOn)
                 audioEngine.playUiChime(true)
                 audioEngine.startPlayback()
@@ -1261,16 +1287,16 @@ $screenDump",
                         onUserSpeechStart = { avgEnergy ->
                             if (gen != sessionGeneration) return@startRecording
                             lastAvgVoiceEnergy = avgEnergy
+                            armTurnForAiReply()
                             val freshVisual = if (_uiState.value.isCameraVisionActive) latestCameraFrameB64
                                 else if (_uiState.value.isScreenVisionActive) ScreenCaptureBridge.latestScreenJpegBase64
                                 else null
                             if (!freshVisual.isNullOrBlank()) {
-                                liveClient?.sendImageFrame(freshVisual)
+                                sendVideoFrameThrottled(freshVisual, force = true)
                             }
                             thinkingWatchdogJob?.cancel()
                             turnDrainJob?.cancel()
                             if (_uiState.value.state == SuzyState.SPEAKING && targetSettings.bargeInEnabled && !audioEngine.isUsingBuiltInSpeaker()) {
-                                sentStreamEndForTurn = false
                                 audioEngine.flushPlayback()
                                 _uiState.update {
                                     it.copy(state = SuzyState.LISTENING, statusText = "$activeName is listening...", amplitude = avgEnergy)
@@ -1290,13 +1316,20 @@ $screenDump",
                                 }
                                 thinkingWatchdogJob?.cancel()
                                 thinkingWatchdogJob = viewModelScope.launch {
-                                    delay(7500L)
+                                    delay(8000L)
                                     if (gen == sessionGeneration && _uiState.value.state == SuzyState.THINKING) {
                                         _uiState.update {
                                             it.copy(state = SuzyState.LISTENING, statusText = "$activeName is listening...", amplitude = 0.04f)
                                         }
                                     }
                                 }
+                            }
+                        },
+                        onUserSpeechTurnEnded = {
+                            if (gen != sessionGeneration) return@startRecording
+                            // Send audioStreamEnd ONCE only if Gemini has NOT already started speaking!
+                            if (!receivedAudioInCurrentTurn && _uiState.value.state != SuzyState.SPEAKING) {
+                                liveClient?.sendAudioStreamEnd()
                             }
                         }
                     )
@@ -1324,6 +1357,7 @@ $screenDump",
                     viewModelScope.launch {
                         delay(220L)
                         if (gen == sessionGeneration) {
+                            armTurnForAiReply()
                             liveClient?.sendReactionPrompt(wakeGreeting)
                         }
                     }
@@ -1331,9 +1365,14 @@ $screenDump",
             },
             onAudioOutput = { pcm ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
+                // ZERO-REPEAT GATE: Drop phantom unprompted 2nd-turn audio or already-suppressed duplicate turns!
+                if (!awaitingAiReplyForTurn || suppressedDuplicateTurnActive) return@GeminiLiveClient
+
                 thinkingWatchdogJob?.cancel()
                 turnDrainJob?.cancel()
-                // Play & advance playbackDrainEndTimeMs FIRST so echo gate slams shut immediately
+                receivedAudioInCurrentTurn = true
+
+                // Enqueue non-blocking PCM FIRST so echo gate slams shut immediately without blocking OkHttp
                 val enteringSpeaking = _uiState.value.state != SuzyState.SPEAKING
                 audioEngine.playPcmChunk(pcm) { amp ->
                     if (gen == sessionGeneration) {
@@ -1346,10 +1385,6 @@ $screenDump",
                 }
                 if (enteringSpeaking) {
                     val activeName = targetSettings.activePersonaName
-                    if (!sentStreamEndForTurn && (audioEngine.isUsingBuiltInSpeaker() || !targetSettings.bargeInEnabled)) {
-                        sentStreamEndForTurn = true
-                        liveClient?.sendAudioStreamEnd()
-                    }
                     _uiState.update {
                         it.copy(
                             state = SuzyState.SPEAKING,
@@ -1361,9 +1396,20 @@ $screenDump",
             },
             onTextOutput = { text ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
+                if (!awaitingAiReplyForTurn || suppressedDuplicateTurnActive) return@GeminiLiveClient
+                val nextCaption = (_uiState.value.liveCaption + text).takeLast(320)
+                val msSincePrev = SystemClock.elapsedRealtime() - lastAiPlaybackFinishedAtMs
+                // If Gemini 2.5 Native Audio glitches and starts repeating the exact same sentence a 2nd time,
+                // cut off the duplicate tail immediately so the user NEVER hears 2x repetition!
+                if (EchoGuardHelper.isIntraTurnSelfRepetition(nextCaption) ||
+                    EchoGuardHelper.isImmediateDuplicateTurn(nextCaption, lastAiSpokenOutput, msSincePrev)
+                ) {
+                    suppressedDuplicateTurnActive = true
+                    audioEngine.flushPlayback()
+                    return@GeminiLiveClient
+                }
                 _uiState.update { cur ->
-                    val combined = (cur.liveCaption + text).takeLast(260)
-                    cur.copy(liveCaption = combined, lastCaption = combined)
+                    cur.copy(liveCaption = nextCaption, lastCaption = nextCaption)
                 }
             },
             onUserSpeechOutput = { spokenChunk ->
@@ -1393,7 +1439,7 @@ $screenDump",
                             onFailure = { "Web search error: ${it.message}" }
                         )
                         _uiState.update { it.copy(toolFeedback = "Web Search complete") }
-                        if (gen == sessionGeneration) liveClient?.sendToolResponse(callId, name, toolOut)
+                        if (gen == sessionGeneration) { armTurnForAiReply(); liveClient?.sendToolResponse(callId, name, toolOut) }
                     }
                     return@GeminiLiveClient
                 }
@@ -1407,7 +1453,7 @@ $screenDump",
                             liveClient?.sendImageFrame(jpeg)
                         }
                         if (gen == sessionGeneration) {
-                            liveClient?.sendToolResponse(callId, name, "Screen Vision Active.\n$dump")
+                            armTurnForAiReply(); liveClient?.sendToolResponse(callId, name, "Screen Vision Active.\n$dump")
                         }
                     }
                     return@GeminiLiveClient
@@ -1416,7 +1462,7 @@ $screenDump",
                     val target = args.optString("target_text").trim()
                     val res = suzyTools.performAccessibilityAction("click_text", target)
                     _uiState.update { it.copy(toolFeedback = res) }
-                    liveClient?.sendToolResponse(callId, name, res)
+                    armTurnForAiReply(); liveClient?.sendToolResponse(callId, name, res)
                     return@GeminiLiveClient
                 }
                 if (name.equals("get_current_location", ignoreCase = true)) {
@@ -1428,7 +1474,7 @@ $screenDump",
                             onFailure = { "Location unavailable: ${it.message}" }
                         )
                         _uiState.update { it.copy(toolFeedback = toolOut) }
-                        if (gen == sessionGeneration) liveClient?.sendToolResponse(callId, name, toolOut)
+                        if (gen == sessionGeneration) { armTurnForAiReply(); liveClient?.sendToolResponse(callId, name, toolOut) }
                     }
                     return@GeminiLiveClient
                 }
@@ -1446,14 +1492,15 @@ $screenDump",
                 }
                 refreshDeviceTelemetry()
                 _uiState.update { it.copy(toolFeedback = result) }
-                liveClient?.sendToolResponse(callId, name, result)
+                armTurnForAiReply(); liveClient?.sendToolResponse(callId, name, result)
             },
             onInterrupted = {
                 if (gen != sessionGeneration) return@GeminiLiveClient
                 // Ignore server false-interrupts while on speakerphone with strict echo gate active
                 if (audioEngine.isUsingBuiltInSpeaker() && audioEngine.isEchoGateActive()) return@GeminiLiveClient
                 turnDrainJob?.cancel()
-                sentStreamEndForTurn = false
+                receivedAudioInCurrentTurn = false
+                suppressedDuplicateTurnActive = false
                 val activeName = targetSettings.activePersonaName
                 if (targetSettings.bargeInEnabled) {
                     audioEngine.flushPlayback()
@@ -1493,6 +1540,12 @@ $screenDump",
                 }
                 // Wait for AudioTrack playback buffer + room echo tail to finish draining
                 // before switching back to LISTENING and reopening the microphone uplink!
+                val hadAudio = receivedAudioInCurrentTurn
+                if (hadAudio || suppressedDuplicateTurnActive) {
+                    awaitingAiReplyForTurn = false
+                }
+                receivedAudioInCurrentTurn = false
+                suppressedDuplicateTurnActive = false
                 turnDrainJob?.cancel()
                 turnDrainJob = viewModelScope.launch {
                     val drainWaitMs = audioEngine.remainingEchoGateMs()
@@ -1502,7 +1555,6 @@ $screenDump",
                     if (gen != sessionGeneration) return@launch
                     if (audioEngine.isPlaybackActiveNow()) return@launch
                     lastAiPlaybackFinishedAtMs = SystemClock.elapsedRealtime()
-                    sentStreamEndForTurn = false
                     audioEngine.resetVadState()
                     _uiState.update {
                         it.copy(
@@ -1614,6 +1666,11 @@ $screenDump",
     }
 
     fun startSession(customSettings: SuzySettings? = null, initialWakePrompt: String? = null) {
+        val nowMs = SystemClock.elapsedRealtime()
+        if (customSettings == null && initialWakePrompt == null && _uiState.value.state == SuzyState.CONNECTING && (nowMs - lastStartSessionMs) < 1200L) {
+            return
+        }
+        lastStartSessionMs = nowMs
         if (AnnouncerStateBridge.audioBlockReason == AudioBlockReason.PHONE_CALL_ACTIVE) {
             _uiState.update {
                 it.copy(statusText = "Phone call active — Call Privacy Shield ON")
@@ -1689,7 +1746,9 @@ $screenDump",
         thinkingWatchdogJob = null
         turnDrainJob?.cancel()
         turnDrainJob = null
-        sentStreamEndForTurn = false
+        awaitingAiReplyForTurn = false
+        receivedAudioInCurrentTurn = false
+        suppressedDuplicateTurnActive = false
         pendingWakeGreetingPrompt = null
         externalMicGuard.isSuzyActivelyRecording = false
         AnnouncerStateBridge.isLiveCallSessionActive = false
@@ -1786,6 +1845,7 @@ $screenDump",
         viewModelScope.launch {
             repo.saveSettings(updated)
             if (isSessionActive()) {
+                armTurnForAiReply()
                 liveClient?.sendReactionPrompt(
                     "Apna mood turant '${mood.label}' par shift karo: ${mood.instruction} Isi mood mein 1 chhoti line bolo."
                 )
@@ -1858,6 +1918,7 @@ $screenDump",
         viewModelScope.launch {
             repo.addMemory(category, content)
             if (isSessionActive()) {
+                armTurnForAiReply()
                 liveClient?.sendReactionPrompt(
                     "Yeh nayi baat hamesha ke liye yaad kar lo ($category): $content. Bas pyaar se chhota sa 'Haan yaad rakhungi' bolo."
                 )
@@ -1905,6 +1966,7 @@ $screenDump",
         val next = !_uiState.value.isMuted
         isUserManuallyMuted = next
         audioEngine.isMuted = next
+        if (next) audioEngine.resetVadState()
         // Play ascending sound when mic turns ON (!next), descending sound when mic turns OFF (next)
         audioEngine.playMicToggleSound(!next)
         val activeName = settings.value.activePersonaName
@@ -1937,6 +1999,7 @@ $screenDump",
     }
 
     fun sendQuickReaction(prompt: String) {
+        armTurnForAiReply()
         audioEngine.flushPlayback()
         liveClient?.sendReactionPrompt(prompt)
     }
@@ -1944,7 +2007,9 @@ $screenDump",
     fun interruptSuzy() {
         turnDrainJob?.cancel()
         thinkingWatchdogJob?.cancel()
-        sentStreamEndForTurn = false
+        awaitingAiReplyForTurn = false
+        receivedAudioInCurrentTurn = false
+        suppressedDuplicateTurnActive = false
         audioEngine.flushPlayback()
         audioEngine.resetVadState()
         _uiState.update {

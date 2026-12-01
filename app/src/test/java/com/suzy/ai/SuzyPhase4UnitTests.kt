@@ -117,4 +117,28 @@ class SuzyPhase4UnitTests {
         // Even similar words much later (after 3s) should not be rejected as echo
         assertFalse(EchoGuardHelper.isLikelySelfEchoTranscript("main bilkul theek hoon", aiSaid, 3500L))
     }
+
+    @Test
+    fun testIntraTurnAndImmediateDuplicateRepetitionDetector() {
+        val repeated = "Haan yaar main bilkul theek hoon tum batao. Haan yaar main bilkul theek hoon tum batao"
+        assertTrue(EchoGuardHelper.isIntraTurnSelfRepetition(repeated))
+
+        val normal = "Haan yaar main bilkul theek hoon, aaj mausam bahut achha lag raha hai, tum kya kar rahe ho?"
+        assertFalse(EchoGuardHelper.isIntraTurnSelfRepetition(normal))
+
+        assertTrue(
+            EchoGuardHelper.isImmediateDuplicateTurn(
+                currentTurnTranscript = "Arre wah, ye toh bahut badhiya khabar hai!",
+                previousAiTranscript = "Arre wah, ye toh bahut badhiya khabar hai!",
+                msSinceLastTurnEnd = 1200L
+            )
+        )
+        assertFalse(
+            EchoGuardHelper.isImmediateDuplicateTurn(
+                currentTurnTranscript = "Chalo ab next task dekhte hain",
+                previousAiTranscript = "Arre wah, ye toh bahut badhiya khabar hai!",
+                msSinceLastTurnEnd = 1200L
+            )
+        )
+    }
 }

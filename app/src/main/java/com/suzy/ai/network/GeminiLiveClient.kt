@@ -158,7 +158,8 @@ class GeminiLiveClient(
             "- LIVE VISUAL STREAMING: When the user shares their phone screen or turns on their live camera, you receive continuous real-time JPEG frames via realtimeInput.video (~1 FPS).\n" +
             "- Look directly at the latest visual frame immediately when the user asks what is on screen or in front of the camera. Answer fast, accurately, and naturally — NEVER say 'I cannot see your screen' or 'send a screenshot' when frames are arriving.\n" +
             "- Use your real Android device tools whenever the user asks for device controls, multi-step macros (execute_jarvis_macro_chain), apps (control_app), screen vision (watch_screen), web search, or location.\n" +
-            "- Never pretend a tool succeeded without calling it. Keep voice replies crisp, warm, and conversational."
+            "- Never pretend a tool succeeded without calling it. Keep voice replies crisp, warm, and conversational.\n" +
+            "- ZERO REPETITION RULE: Speak your answer ONCE cleanly and stop immediately. Never repeat the same sentence twice, never re-greet mid-call, and never answer your own question."
 
         val setupJson = JSONObject().apply {
             put("setup", JSONObject().apply {
@@ -166,6 +167,11 @@ class GeminiLiveClient(
                 put("generationConfig", JSONObject().apply {
                     put("responseModalities", JSONArray().put("AUDIO"))
                     put("temperature", settings.temperature.toDouble())
+                    if (useExtendedConfig && modelName.contains("2.5", ignoreCase = true)) {
+                        put("thinkingConfig", JSONObject().apply {
+                            put("thinkingBudget", 0)
+                        })
+                    }
                     put("speechConfig", JSONObject().apply {
                         put("voiceConfig", JSONObject().apply {
                             put("prebuiltVoiceConfig", JSONObject().apply {
@@ -474,6 +480,7 @@ class GeminiLiveClient(
             if (parts != null) {
                 for (i in 0 until parts.length()) {
                     val part = parts.optJSONObject(i) ?: continue
+                    if (part.optBoolean("thought", false)) continue
                     val inlineData = part.optJSONObject("inlineData")
                     if (inlineData != null) {
                         val b64 = inlineData.optString("data")
@@ -595,8 +602,14 @@ class GeminiLiveClient(
         setupCompleted = false
         try {
             webSocket?.close(1000, "Session closed")
+            webSocket?.cancel()
         } catch (_: Exception) {
         }
         webSocket = null
+        try {
+            client.dispatcher.cancelAll()
+            client.connectionPool.evictAll()
+        } catch (_: Exception) {
+        }
     }
 }
