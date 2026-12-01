@@ -92,6 +92,8 @@ data class SuzySettings(
     val hideNotificationOnLockScreen: Boolean = true,
     val trustedAppsOnly: Boolean = true,
     val backgroundGuardEnabled: Boolean = true,
+    val backgroundKeepAliveEnabled: Boolean = true,
+    val floatingOrbEnabled: Boolean = true,
     // 3D ORB Morphing & FX (109-114)
     val orbStyle: String = "plasma",
     val orbPrimaryHex: Long = 0xFFA855F7L,
@@ -199,6 +201,8 @@ class SettingsRepository(private val context: Context) {
         val HIDE_NOTIF_LOCK_SCREEN = booleanPreferencesKey("hide_notif_lock_screen")
         val TRUSTED_APPS_ONLY = booleanPreferencesKey("trusted_apps_only")
         val BACKGROUND_GUARD = booleanPreferencesKey("background_guard_enabled")
+        val BACKGROUND_KEEP_ALIVE = booleanPreferencesKey("background_keep_alive_v17")
+        val FLOATING_ORB_ENABLED = booleanPreferencesKey("floating_orb_enabled_v17")
 
         val ORB_STYLE = stringPreferencesKey("orb_style")
         val ORB_PRIMARY_HEX = longPreferencesKey("orb_primary_hex")
@@ -310,6 +314,8 @@ class SettingsRepository(private val context: Context) {
             hideNotificationOnLockScreen = prefs[Keys.HIDE_NOTIF_LOCK_SCREEN] ?: true,
             trustedAppsOnly = prefs[Keys.TRUSTED_APPS_ONLY] ?: true,
             backgroundGuardEnabled = prefs[Keys.BACKGROUND_GUARD] ?: true,
+            backgroundKeepAliveEnabled = prefs[Keys.BACKGROUND_KEEP_ALIVE] ?: true,
+            floatingOrbEnabled = prefs[Keys.FLOATING_ORB_ENABLED] ?: true,
             orbStyle = prefs[Keys.ORB_STYLE] ?: "plasma",
             orbPrimaryHex = prefs[Keys.ORB_PRIMARY_HEX] ?: 0xFFA855F7L,
             orbSecondaryHex = prefs[Keys.ORB_SECONDARY_HEX] ?: 0xFF22D3EEL,
@@ -425,6 +431,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.HIDE_NOTIF_LOCK_SCREEN] = settings.hideNotificationOnLockScreen
             prefs[Keys.TRUSTED_APPS_ONLY] = settings.trustedAppsOnly
             prefs[Keys.BACKGROUND_GUARD] = settings.backgroundGuardEnabled
+            prefs[Keys.BACKGROUND_KEEP_ALIVE] = settings.backgroundKeepAliveEnabled
+            prefs[Keys.FLOATING_ORB_ENABLED] = settings.floatingOrbEnabled
 
             prefs[Keys.ORB_STYLE] = settings.orbStyle
             prefs[Keys.ORB_PRIMARY_HEX] = settings.orbPrimaryHex

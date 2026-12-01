@@ -105,9 +105,43 @@ object OmniCommandRouter {
         "व्हाट्सएप पर" to "whatsapp",
         "टाइमर" to "timer",
         "ऐप" to "app",
+        "सर्च करो" to "search karo",
+        "सर्च कर" to "search karo",
+        "सर्च" to "search",
+        "खोजो" to "search karo",
+        "ढूंढो" to "search karo",
+        "सॉन्ग्स" to "songs",
+        "सॉन्ग" to "song",
+        "गाना" to "song",
+        "गाने" to "songs",
+        "म्यूजिक" to "music",
+        "वीडियो" to "video",
+        "बजा दो" to "play karo",
+        "बजाओ" to "play karo",
+        "चला दो" to "play karo",
+        "चलाओ" to "play karo",
+        "प्ले करो" to "play karo",
+        "प्ले" to "play",
+        "लगा दो" to "lagao",
+        "लगाओ" to "lagao",
+        "दिखाओ" to "dikhao",
+        "गूगल मैप्स" to "google maps",
+        "मैप्स" to "maps",
+        "गूगल" to "google",
+        "अलार्म" to "alarm",
+        "फ्लोटिंग" to "floating",
+        "उसमें" to "usme",
+        "उसपर" to "uspar",
+        "उस पर" to "us par",
+        "वहां" to "wahan",
+        "साथ में" to "aur",
+        "इसके बाद" to "then",
         "और" to "aur",
         "फिर" to "then",
-        "उसके बाद" to "then"
+        "उसके बाद" to "then",
+        "पर" to "par",
+        "में" to "mein",
+        "पे" to "pe"
     )
 
     fun normalizeHindiAndHinglish(raw: String): String {
@@ -129,15 +163,21 @@ object OmniCommandRouter {
         val normalized = rawSteps.map { normalizeHindiAndHinglish(it) }.filter { it.isNotBlank() }
         val resolved = mutableListOf<String>()
         var lastTargetApp: String? = null
+        var lastActiveContext: String? = null // "youtube", "maps", "browser", "play_store"
 
         for (step in normalized) {
             val l = step.lowercase(Locale.US)
+
+            if (l.contains("youtube") || l.contains("yt ")) lastActiveContext = "youtube"
+            else if (l.contains("maps") || l.contains("google maps")) lastActiveContext = "maps"
+            else if (l.contains("chrome") || l.contains("google")) lastActiveContext = "browser"
+            else if (l.contains("play store") || l.contains("playstore")) lastActiveContext = "play_store"
+
             val extractedApp = extractAppEntity(step)
-            if (extractedApp != null && !isPronounToken(extractedApp) && !extractedApp.equals("play store", true)) {
+            if (extractedApp != null && !isPronounToken(extractedApp) && !extractedApp.equals("play store", true) && !extractedApp.equals("youtube", true)) {
                 lastTargetApp = extractedApp
             }
 
-            // Replace pronoun references with lastTargetApp
             var currentStep = step
             if (lastTargetApp != null && containsAppPronoun(l)) {
                 currentStep = currentStep
@@ -146,16 +186,69 @@ object OmniCommandRouter {
                     .trim()
             }
 
-            // Check if previous step was installing <lastTargetApp> and current step says open <lastTargetApp>
-            if (resolved.isNotEmpty() && lastTargetApp != null) {
+            val currLower = currentStep.lowercase(Locale.US)
+
+            // MERGE 1: Previous step opened YouTube, and current step searches/plays a song/video (with or without repeating "youtube"!)
+            val currIsSearchOrPlay = currLower.contains("search") || currLower.contains("play") ||
+                currLower.contains("chalao") || currLower.contains("bajao") || currLower.contains("song") ||
+                currLower.contains("video") || currLower.contains("music") || currLower.contains("dikhao")
+            val currWantsAutoPlay = currLower.contains("play") || currLower.contains("chalao") ||
+                currLower.contains("bajao") || currLower.contains("sunao")
+
+            if (resolved.isNotEmpty()) {
                 val prevLower = resolved.last().lowercase(Locale.US)
-                val currLower = currentStep.lowercase(Locale.US)
-                val prevIsInstall = (prevLower.contains("download") || prevLower.contains("install")) &&
-                    prevLower.contains(lastTargetApp.lowercase(Locale.US))
-                val currIsOpen = (currLower.contains("open") || currLower.contains("kholo") || currLower.contains("chalao")) &&
-                    currLower.contains(lastTargetApp.lowercase(Locale.US))
-                if (prevIsInstall && currIsOpen) {
-                    resolved[resolved.lastIndex] = "install_and_open:$lastTargetApp"
+                val prevIsPureYouTubeOpen = prevLower.contains("youtube") &&
+                    !prevLower.startsWith("youtube_search_play:") &&
+                    !prevLower.contains("search") &&
+                    extractYouTubeQueryStatic(prevLower).isBlank()
+
+                if (prevIsPureYouTubeOpen && (currLower.contains("youtube") || lastActiveContext == "youtube") && currIsSearchOrPlay) {
+                    val q = extractYouTubeQueryStatic(currentStep)
+                    if (q.isNotBlank()) {
+                        resolved[resolved.lastIndex] = "youtube_search_play:$q|$currWantsAutoPlay"
+                        continue
+                    }
+                }
+
+                // MERGE 2: Previous step opened Google/Chrome, current step searches something
+                val prevIsBrowserOpen = (prevLower.contains("chrome") || prevLower.contains("google")) &&
+                    !prevLower.contains("maps") && !prevLower.contains("play") && !prevLower.contains("search")
+                if (prevIsBrowserOpen && (currLower.contains("search") || currLower.contains("usme") || currLower.contains("uspar"))) {
+                    val q = extractGenericSearchQuery(currentStep)
+                    if (q.isNotBlank()) {
+                        resolved[resolved.lastIndex] = "browser_search:$q"
+                        continue
+                    }
+                }
+
+                // MERGE 3: Previous step opened Maps, current step searches a place
+                val prevIsMapsOpen = prevLower.contains("maps") && !prevLower.contains("search")
+                if (prevIsMapsOpen && (currLower.contains("search") || currLower.contains("dikhao") || currLower.contains("usme") || currLower.contains("uspar"))) {
+                    val q = extractGenericSearchQuery(currentStep)
+                    if (q.isNotBlank()) {
+                        resolved[resolved.lastIndex] = "maps_search:$q"
+                        continue
+                    }
+                }
+
+                // MERGE 4: Previous step was installing <lastTargetApp>, current step opens <lastTargetApp>
+                if (lastTargetApp != null) {
+                    val prevIsInstall = (prevLower.contains("download") || prevLower.contains("install")) &&
+                        prevLower.contains(lastTargetApp.lowercase(Locale.US))
+                    val currIsOpen = (currLower.contains("open") || currLower.contains("kholo") || currLower.contains("chalao")) &&
+                        currLower.contains(lastTargetApp.lowercase(Locale.US))
+                    if (prevIsInstall && currIsOpen) {
+                        resolved[resolved.lastIndex] = "install_and_open:$lastTargetApp"
+                        continue
+                    }
+                }
+            }
+
+            // Direct single-segment YouTube search/play normalization
+            if (currLower.contains("youtube") && currIsSearchOrPlay) {
+                val q = extractYouTubeQueryStatic(currentStep)
+                if (q.isNotBlank()) {
+                    resolved.add("youtube_search_play:$q|$currWantsAutoPlay")
                     continue
                 }
             }
@@ -163,6 +256,35 @@ object OmniCommandRouter {
             resolved.add(currentStep)
         }
         return resolved
+    }
+
+    private fun extractYouTubeQueryStatic(step: String): String {
+        return step
+            .replace(Regex("(?i)\\b(suji|suzy|vikram|youtube par|youtube pe|youtube mein|youtube me|youtube|yt|open karo|open|kholo|khol do|search karo|search kar|search|khojo|dhundo|play karo|play|chalao|chala do|bajao|baja do|lagao|laga do|dikhao|sunao|karo|kar do|please|par|pe|mein|me|us par|uspar|usme|us mein|wahan|koi|ek)\\b"), " ")
+            .replace(Regex("[।,.!?\"']"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun extractGenericSearchQuery(step: String): String {
+        return step
+            .replace(Regex("(?i)\\b(suji|suzy|vikram|google maps|maps|chrome|google|open karo|open|kholo|search karo|search kar|search|dikhao|karo|kar do|please|par|pe|mein|me|us par|uspar|usme|us mein|wahan)\\b"), " ")
+            .replace(Regex("[।,.!?\"']"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    fun isLikelyActionableVoiceCommand(rawUtterance: String): Boolean {
+        val l = normalizeHindiAndHinglish(rawUtterance).lowercase(Locale.US)
+        if (l.length < 4) return false
+        val triggers = listOf(
+            "youtube", "flashlight", "torch", "dnd", "brightness", "volume",
+            "wifi", "wi-fi", "mobile data", "hotspot", "bluetooth", "screenshot",
+            "lock screen", "timer", "alarm", "play store", "download", "install",
+            "uninstall", "whatsapp ", "call ", "open ", "kholo", "maps", "chrome",
+            "google par", "floating orb", "screen dekho", "scroll down", "scroll up"
+        )
+        return triggers.any { l.contains(it) }
     }
 
     private fun isPronounToken(token: String): Boolean {
@@ -284,7 +406,7 @@ object OmniCommandRouter {
         val norm = normalizeHindiAndHinglish(segment)
         val lower = norm.lowercase(Locale.US)
 
-        // Special atomic combined pipeline: install_and_open:<app>
+        // Special atomic combined pipelines
         if (lower.startsWith("install_and_open:")) {
             val targetApp = norm.substringAfter(":").trim()
             return CommandExecutionOutcome(
@@ -292,6 +414,20 @@ object OmniCommandRouter {
                 summary = "Agent Install & Auto-Open Pipeline started for $targetApp",
                 installAndOpenAppName = targetApp
             )
+        }
+        if (lower.startsWith("youtube_search_play:")) {
+            val payload = norm.substringAfter(":")
+            val query = payload.substringBefore("|").trim()
+            val autoPlay = payload.substringAfter("|", "false").equals("true", ignoreCase = true)
+            return CommandExecutionOutcome(true, tools.searchAndPlayOnYouTube(query, autoPlay))
+        }
+        if (lower.startsWith("browser_search:")) {
+            val q = norm.substringAfter(":").trim()
+            return CommandExecutionOutcome(true, tools.searchInBrowser(q))
+        }
+        if (lower.startsWith("maps_search:")) {
+            val q = norm.substringAfter(":").trim()
+            return CommandExecutionOutcome(true, tools.searchOnMaps(q))
         }
 
         fun checkOwnerPermission(actionName: String): CommandExecutionOutcome? {
@@ -602,14 +738,31 @@ object OmniCommandRouter {
         }
 
         if (lower.contains("youtube")) {
-            val query = norm.replace(Regex("(?i)suji|suzy|vikram|youtube par|youtube|chalao|play|open|kholo"), "").trim()
-            val intent = if (query.isBlank()) {
-                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com"))
-            } else {
-                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(query)}"))
-            }.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-            try { context.startActivity(intent) } catch (_: Exception) {}
-            return CommandExecutionOutcome(true, if (query.isBlank()) "Opened YouTube" else "YouTube search: $query")
+            val autoPlay = lower.contains("play") || lower.contains("chalao") || lower.contains("bajao") || lower.contains("sunao")
+            val q = extractYouTubeQueryStatic(norm)
+            return CommandExecutionOutcome(true, tools.searchAndPlayOnYouTube(q, autoPlay))
+        }
+
+        if ((lower.contains("google") || lower.contains("chrome")) && lower.contains("search") && !lower.contains("play store") && !lower.contains("maps")) {
+            val q = extractGenericSearchQuery(norm)
+            if (q.isNotBlank()) return CommandExecutionOutcome(true, tools.searchInBrowser(q))
+        }
+
+        if (lower.contains("maps") && (lower.contains("search") || lower.contains("dikhao") || lower.contains("navigate"))) {
+            val q = extractGenericSearchQuery(norm)
+            if (q.isNotBlank()) return CommandExecutionOutcome(true, tools.searchOnMaps(q))
+        }
+
+        if (lower.contains("alarm")) {
+            val m = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?", RegexOption.IGNORE_CASE).find(lower)
+            if (m != null) {
+                var hr = m.groupValues[1].toIntOrNull() ?: 7
+                val min = m.groupValues[2].toIntOrNull() ?: 0
+                val ampm = m.groupValues[3].lowercase(Locale.US)
+                if (ampm == "pm" && hr < 12) hr += 12
+                if (ampm == "am" && hr == 12) hr = 0
+                return CommandExecutionOutcome(true, tools.setSystemAlarm(hr, min, "Suzy Alarm"))
+            }
         }
 
         // 11b. App Install / Download, Uninstall / Delete (with Command Confirmation Gate), Camera & Open App

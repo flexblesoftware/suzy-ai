@@ -146,11 +146,24 @@ object JarvisMacroEngine {
 
     fun splitNaturalChain(input: String): List<String> {
         val norm = OmniCommandRouter.normalizeHindiAndHinglish(input)
-        val rawParts = norm
-            .split(Regex("\\s+(?:aur|and|then|phir|fir|uske baad|plus)\\s+|[,;+&।]", RegexOption.IGNORE_CASE))
+        // Step 1: Split on explicit Hindi/Hinglish/English conjunctions & punctuation
+        val primaryParts = norm
+            .split(Regex("\\s+(?:aur|and|then|phir|fir|uske baad|iske baad|saath mein|sath me|uske saath|plus)\\s+|[,;+&।]", RegexOption.IGNORE_CASE))
             .map { it.trim() }
             .filter { it.isNotBlank() }
-        return OmniCommandRouter.prepareSmartAgentPipeline(rawParts)
+
+        // Step 2: Smart Clause-Boundary Splitter for comma-less spoken multi-task commands
+        // e.g. "flashlight on karo brightness 70% karo youtube kholo kesariya song search karo"
+        val verbTerminators = Regex(
+            "(?<=\\b(?:karo|kar do|kholo|khol do|lagao|laga do|bajao|chalao|dikhao|bhejo|bhej do|le lo|set karo))\\s+(?=[a-zA-Z0-9])",
+            RegexOption.IGNORE_CASE
+        )
+        val expandedParts = mutableListOf<String>()
+        for (part in primaryParts) {
+            val subParts = part.split(verbTerminators).map { it.trim() }.filter { it.isNotBlank() }
+            expandedParts.addAll(subParts)
+        }
+        return OmniCommandRouter.prepareSmartAgentPipeline(expandedParts)
     }
 
     fun requiresAccessibilityCooldown(step: String): Boolean {
@@ -164,6 +177,6 @@ object JarvisMacroEngine {
             l.contains("location") || l.contains("gps") ||
             l.contains("screenshot") || l.contains("scroll") ||
             l.contains("install") || l.contains("download") ||
-            l.contains("uninstall") || l.contains("delete")
+            l.contains("uninstall") || l.contains("delete") || l.contains("youtube") || l.contains("maps") || l.contains("browser_search")
     }
 }

@@ -378,6 +378,8 @@ fun ChatScreen(
     }
 
     val quickPrompts = listOf(
+        "YouTube खोलो और YouTube पर Kesariya song सर्च करो",
+        "Flashlight on karo, brightness 70% karo aur YouTube par Arijit Singh song chalao",
         "Screen dekho aur batao kya dikh raha hai",
         "Play Store खोलो, मीशो ऐप डाउनलोड करो, डाउनलोड होने के बाद उसे ओपन करो",
         "Meesho app uninstall karo",

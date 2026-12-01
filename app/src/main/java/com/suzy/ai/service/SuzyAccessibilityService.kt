@@ -237,6 +237,28 @@ class SuzyAccessibilityService : AccessibilityService() {
             }
         }
 
+        fun clickFirstYouTubeVideo(delayMs: Long = 2200L): Boolean {
+            val svc = instance ?: return false
+            val handler = Handler(Looper.getMainLooper())
+            fun tryTap(attempt: Int) {
+                if (attempt >= 4) return
+                val root = svc.rootInActiveWindow
+                if (root != null) {
+                    val pkg = root.packageName?.toString().orEmpty()
+                    if (pkg.contains("youtube", ignoreCase = true)) {
+                        val tapped = svc.findAndClickFirstYouTubeResult(root, 0)
+                        if (tapped) {
+                            lastExecutedAccessibilityAction = "Auto-played first YouTube video"
+                            return
+                        }
+                    }
+                }
+                handler.postDelayed({ tryTap(attempt + 1) }, 950L)
+            }
+            handler.postDelayed({ tryTap(0) }, delayMs)
+            return true
+        }
+
         fun autoClickSequence(keywords: List<String>, labelForLog: String, maxAttempts: Int = 5, intervalMs: Long = 900L): Boolean {
             val svc = instance ?: return false
             val handler = Handler(Looper.getMainLooper())
@@ -341,6 +363,34 @@ class SuzyAccessibilityService : AccessibilityService() {
         if (!bankingSafetyGuardEnabled) return false
         val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
         return protectedFinancialPackages.contains(pkg)
+    }
+
+    private fun findAndClickFirstYouTubeResult(node: AccessibilityNodeInfo?, depth: Int): Boolean {
+        if (node == null || depth > 16) return false
+        val desc = node.contentDescription?.toString().orEmpty()
+        val text = node.text?.toString().orEmpty()
+        val combined = "$text $desc".lowercase()
+        // YouTube video cards include duration/views/channel info in contentDescription (e.g. "views", "minutes", "seconds", "ago")
+        val looksLikeVideoCard = desc.length > 22 &&
+            !combined.contains("sponsored") &&
+            !combined.contains("search youtube") &&
+            !combined.contains("navigate up") &&
+            !combined.contains("voice search") &&
+            (combined.contains("view") || combined.contains("minute") || combined.contains("second") || combined.contains("ago") || combined.contains("play video"))
+        if (looksLikeVideoCard) {
+            if (node.isClickable) return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            var p = node.parent
+            var d = 0
+            while (p != null && d < 5) {
+                if (p.isClickable) return p.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                p = p.parent
+                d++
+            }
+        }
+        for (i in 0 until node.childCount) {
+            if (findAndClickFirstYouTubeResult(node.getChild(i), depth + 1)) return true
+        }
+        return false
     }
 
     private fun findAndClickRecursive(node: AccessibilityNodeInfo?, keyword: String): Boolean {

@@ -1,6 +1,11 @@
 package com.suzy.ai
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
 import android.content.Context
 import android.media.projection.MediaProjectionManager
 import android.content.pm.PackageManager
@@ -27,6 +32,7 @@ import com.suzy.ai.update.GitHubReleaseInfo
 import com.suzy.ai.ui.screens.SettingsScreen
 import com.suzy.ai.ui.theme.SuzyTheme
 import com.suzy.ai.update.UpdateManager
+import com.suzy.ai.service.FloatingOrbOverlayService
 import com.suzy.ai.util.PermissionHelper
 import com.suzy.ai.viewmodel.SuzyViewModel
 
@@ -70,6 +76,7 @@ class MainActivity : ComponentActivity() {
                 var isAppUnlocked by remember { mutableStateOf(false) }
                 var mandatoryRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
                 var initialStudioSection by remember { mutableIntStateOf(0) }
+                var pendingOverlayActivation by remember { mutableStateOf(false) }
 
                 val scope = rememberCoroutineScope()
                 val updateManager = remember { UpdateManager(applicationContext, scope) }
@@ -79,6 +86,11 @@ class MainActivity : ComponentActivity() {
                     vm.onAppReturnedToForeground()
                     vm.refreshGuardAndPermissions()
                     vm.refreshDeviceTelemetry()
+                    if (pendingOverlayActivation && FloatingOrbOverlayService.canDrawOverlay(this@MainActivity)) {
+                        pendingOverlayActivation = false
+                        vm.toggleFloatingOrbOverlay(forceShowNow = true)
+                        Toast.makeText(this@MainActivity, "Floating Mini-ORB Activated! Always alive over other apps.", Toast.LENGTH_SHORT).show()
+                    }
                 }
 
                 LaunchedEffect(pauseTick) {
@@ -110,6 +122,21 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.StartActivityForResult()
                 ) { res ->
                     vm.onScreenSharePermissionResult(res.resultCode, res.data)
+                }
+
+                fun triggerFloatingOrbToggle() {
+                    if (FloatingOrbOverlayService.canDrawOverlay(this@MainActivity)) {
+                        vm.toggleFloatingOrbOverlay(forceShowNow = false)
+                    } else {
+                        pendingOverlayActivation = true
+                        Toast.makeText(this@MainActivity, "Enable 'Display over other apps' for Suzy AI", Toast.LENGTH_LONG).show()
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
                 }
 
                 fun triggerRealScreenShareToggle() {
@@ -258,6 +285,7 @@ class MainActivity : ComponentActivity() {
                         onDeleteRule = { vm.deleteAutomationRule(it) },
                         onToggleRule = { vm.toggleAutomationRule(it) },
                         onToggleScreenVision = { triggerRealScreenShareToggle() },
+                        onToggleFloatingOrb = { triggerFloatingOrbToggle() },
                         onCameraActiveChanged = { vm.onCameraVisionActiveChanged(it) },
                         onCameraFrameCaptured = { vm.onCameraFrameCaptured(it) },
                         onAskAboutCameraNow = { vm.askAboutCameraFrameNow(it) },

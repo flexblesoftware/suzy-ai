@@ -196,6 +196,7 @@ fun HomeScreen(
     onDeleteRule: (String) -> Unit = {},
     onToggleRule: (String) -> Unit = {},
     onToggleScreenVision: () -> Unit = {},
+    onToggleFloatingOrb: () -> Unit = {},
     onAnalyzeScreenNow: () -> Unit = {},
     onCameraActiveChanged: (Boolean) -> Unit = {},
     onCameraFrameCaptured: (String) -> Unit = {},
@@ -376,6 +377,7 @@ fun HomeScreen(
                         onQuickReaction = onQuickReaction,
                         onInterruptClick = onInterruptClick,
                         onToggleScreenVision = onToggleScreenVision,
+                        onToggleFloatingOrb = onToggleFloatingOrb,
                         onAnalyzeScreenNow = onAnalyzeScreenNow,
                         onToggleFlashlight = onToggleFlashlight,
                         onRunCommand = onRunOmniCommand,
@@ -460,6 +462,7 @@ fun HomeScreen(
                         onDeleteRule = onDeleteRule,
                         onToggleRule = onToggleRule,
                         onToggleScreenVision = onToggleScreenVision,
+                        onToggleFloatingOrb = onToggleFloatingOrb,
                         onAnalyzeScreenNow = onAnalyzeScreenNow,
                         onToggleFlashlight = onToggleFlashlight,
                         onPrepareMicForVoiceprint = onPrepareMicForVoiceprint,
@@ -543,6 +546,7 @@ private fun OrbTab(
     onQuickReaction: (String) -> Unit,
     onInterruptClick: () -> Unit,
     onToggleScreenVision: () -> Unit = {},
+    onToggleFloatingOrb: () -> Unit = {},
     onAnalyzeScreenNow: () -> Unit = {},
     onCameraActiveChanged: (Boolean) -> Unit = {},
     onCameraFrameCaptured: (String) -> Unit = {},
@@ -794,6 +798,23 @@ private fun OrbTab(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp)
                 ) {
+                    GlassCard(
+                        shape = RoundedCornerShape(50),
+                        accentBorder = if (uiState.isFloatingOrbActive) Color(0xFF34D399) else NeonPink,
+                        modifier = Modifier.clickable { onToggleFloatingOrb() }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = "Floating ORB", tint = if (uiState.isFloatingOrbActive) Color(0xFF34D399) else NeonPink, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (uiState.isFloatingOrbActive) "FLOAT ON" else "FLOAT ORB",
+                                color = if (uiState.isFloatingOrbActive) Color(0xFF34D399) else TextPrimary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
                     GlassCard(
                         shape = RoundedCornerShape(50),
                         accentBorder = if (uiState.isScreenVisionActive) NeonCyan else NeonPurple,

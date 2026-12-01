@@ -50,6 +50,8 @@ import com.suzy.ai.service.AnnouncedEventRecord
 import com.suzy.ai.service.AnnouncerStateBridge
 import com.suzy.ai.service.CallAnnouncerService
 import com.suzy.ai.service.CallServiceBridge
+import com.suzy.ai.service.FloatingOrbBridge
+import com.suzy.ai.service.FloatingOrbOverlayService
 import com.suzy.ai.service.ScreenCaptureBridge
 import com.suzy.ai.service.ScreenCaptureService
 import com.suzy.ai.service.ScreenVisionBridge
@@ -125,7 +127,9 @@ data class SuzyUiState(
     val audioRouteLabel: String = "Speaker",
     val isEchoShieldActive: Boolean = true,
     val isUserVoiceDetected: Boolean = false,
-    val micSourceLabel: String = "HD Voice"
+    val micSourceLabel: String = "HD Voice",
+    val isFloatingOrbActive: Boolean = false,
+    val hasOverlayPermission: Boolean = false
 )
 
 class SuzyViewModel(application: Application) : AndroidViewModel(application), SensorEventListener {
@@ -247,7 +251,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             }
         } else {
             // ONLY resume wake-word mic when Suzy is in foreground, permission is granted, and no other mic flow is active
-            if (isAppInForeground && hasMicrophonePermission() && settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled && !isRecordingVoiceprint && !isChatDictating && !isSessionActive()) {
+            if (hasMicrophonePermission() && settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled && (isAppInForeground || settings.value.backgroundKeepAliveEnabled) && !isRecordingVoiceprint && !isChatDictating && !isSessionActive()) {
                 CallAnnouncerService.startGuard(appContext)
                 refreshGuardAndPermissions()
                 _uiState.update {
@@ -281,6 +285,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     @Volatile private var awaitingAiReplyForTurn: Boolean = false
     @Volatile private var receivedAudioInCurrentTurn: Boolean = false
     @Volatile private var suppressedDuplicateTurnActive: Boolean = false
+    @Volatile private var toolCalledInCurrentTurn: Boolean = false
     @Volatile private var lastAiSpokenOutput: String = ""
     @Volatile private var lastAiPlaybackFinishedAtMs: Long = 0L
     @Volatile private var latestCameraFrameB64: String? = null
@@ -317,6 +322,29 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             }
         }
         CallServiceBridge.onStopCallRequested = { stopSession() }
+
+        FloatingOrbBridge.onToggleLiveCallRequested = {
+            if (isSessionActive()) stopSession() else startSession()
+        }
+        FloatingOrbBridge.onToggleMuteRequested = { toggleMute() }
+        FloatingOrbBridge.onQuickVoiceCommandReceived = { spoken ->
+            executeOmniCommand(spoken, speakResponse = !isSessionActive())
+        }
+
+        viewModelScope.launch {
+            uiState.collect { st ->
+                FloatingOrbBridge.updateLiveStatus(
+                    persona = settings.value.activePersonaName,
+                    status = st.statusText,
+                    caption = st.liveCaption.ifBlank { st.lastCaption },
+                    callActive = st.state == SuzyState.CONNECTING || st.state == SuzyState.RECONNECTING ||
+                        st.state == SuzyState.LISTENING || st.state == SuzyState.THINKING || st.state == SuzyState.SPEAKING,
+                    muted = st.isMuted,
+                    speaking = st.state == SuzyState.SPEAKING,
+                    listening = st.state == SuzyState.LISTENING
+                )
+            }
+        }
 
         AnnouncerStateBridge.onAudioShieldStateChanged = { reason ->
             _uiState.update {
@@ -770,7 +798,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                     if (idx < steps.lastIndex && JarvisMacroEngine.requiresAccessibilityCooldown(step)) {
                         delay(1650L)
                     } else if (idx < steps.lastIndex && steps.size > 1) {
-                        delay(80L)
+                        delay(420L)
                     }
                 }
             }
@@ -891,6 +919,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         awaitingAiReplyForTurn = true
         receivedAudioInCurrentTurn = false
         suppressedDuplicateTurnActive = false
+        toolCalledInCurrentTurn = false
     }
 
     fun speakTextInGeminiVoice(textToSpeak: String) {
@@ -1039,15 +1068,23 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     fun onAppMovedToBackground() {
         isAppInForeground = false
         externalMicGuard.isSuzyInForeground = false
-        if (settings.value.externalMicCoexistenceEnabled && !isSessionActive() && !isRecordingVoiceprint && !isChatDictating) {
-            CallAnnouncerService.stopGuard(appContext)
-            _uiState.update {
-                it.copy(
-                    isWakeWordListening = false,
-                    isExternalMicYielded = true,
-                    externalMicReason = "Mic Released (Background Safe for Gemini/Claude)"
-                )
-            }
+        val s = settings.value
+        val canOverlay = FloatingOrbOverlayService.canDrawOverlay(appContext)
+
+        // ALWAYS-ALIVE BACKGROUND ENGINE:
+        // Never kill Suzy when user switches to YouTube, WhatsApp, Play Store, or Home!
+        if (s.backgroundKeepAliveEnabled || isSessionActive()) {
+            val showBubble = s.floatingOrbEnabled && canOverlay
+            FloatingOrbOverlayService.startKeepAlive(appContext, showBubbleNow = showBubble)
+        }
+        if (!isSessionActive() && !isRecordingVoiceprint && !isChatDictating && hasMicrophonePermission() && s.backgroundGuardEnabled && s.wakeWordEnabled && s.backgroundKeepAliveEnabled) {
+            CallAnnouncerService.startGuard(appContext)
+        }
+        _uiState.update {
+            it.copy(
+                hasOverlayPermission = canOverlay,
+                isFloatingOrbActive = FloatingOrbBridge.isBubbleVisible.value || (s.floatingOrbEnabled && canOverlay)
+            )
         }
     }
 
@@ -1055,13 +1092,67 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         isAppInForeground = true
         externalMicGuard.isSuzyInForeground = true
         externalMicGuard.clearYieldNow()
+        val s = settings.value
+        val canOverlay = FloatingOrbOverlayService.canDrawOverlay(appContext)
+
+        // Keep background keep-alive foreground service ready, hide floating bubble inside Suzy's own screen
+        if (s.backgroundKeepAliveEnabled) {
+            if (FloatingOrbBridge.isServiceRunning.value) {
+                FloatingOrbOverlayService.hideBubbleKeepAlive(appContext)
+            } else {
+                FloatingOrbOverlayService.startKeepAlive(appContext, showBubbleNow = false)
+            }
+        }
         if (!isSessionActive() && !isRecordingVoiceprint && !isChatDictating) {
             _uiState.update { it.copy(isExternalMicYielded = false, externalMicReason = "") }
-            if (hasMicrophonePermission() && settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled) {
+            if (hasMicrophonePermission() && s.backgroundGuardEnabled && s.wakeWordEnabled) {
                 CallAnnouncerService.startGuard(appContext)
             } else if (!hasMicrophonePermission()) {
                 CallAnnouncerService.stopGuard(appContext)
                 _uiState.update { it.copy(isWakeWordListening = false) }
+            }
+        }
+        _uiState.update {
+            it.copy(
+                hasOverlayPermission = canOverlay,
+                isFloatingOrbActive = s.floatingOrbEnabled && canOverlay
+            )
+        }
+    }
+
+    fun toggleFloatingOrbOverlay(forceShowNow: Boolean = false) {
+        val canOverlay = FloatingOrbOverlayService.canDrawOverlay(appContext)
+        if (!canOverlay) {
+            _uiState.update {
+                it.copy(
+                    hasOverlayPermission = false,
+                    isFloatingOrbActive = false,
+                    toolFeedback = "Grant 'Display over other apps' permission for Floating ORB"
+                )
+            }
+            return
+        }
+        val nextEnabled = if (forceShowNow) true else !settings.value.floatingOrbEnabled
+        viewModelScope.launch {
+            repo.saveSettings(settings.value.copy(floatingOrbEnabled = nextEnabled, backgroundKeepAliveEnabled = true))
+        }
+        if (nextEnabled) {
+            FloatingOrbOverlayService.startKeepAlive(appContext, showBubbleNow = true)
+            _uiState.update {
+                it.copy(
+                    hasOverlayPermission = true,
+                    isFloatingOrbActive = true,
+                    toolFeedback = "Floating Mini-ORB ON • Always alive over other apps!"
+                )
+            }
+        } else {
+            FloatingOrbOverlayService.hideBubbleKeepAlive(appContext)
+            _uiState.update {
+                it.copy(
+                    hasOverlayPermission = true,
+                    isFloatingOrbActive = false,
+                    toolFeedback = "Floating Mini-ORB hidden (Background service still ready)"
+                )
             }
         }
     }
@@ -1080,7 +1171,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 isGuardRunning = AnnouncerStateBridge.isGuardRunning,
                 isWakeWordListening = AnnouncerStateBridge.isWakeWordListening,
                 audioBlockReason = AnnouncerStateBridge.audioBlockReason,
-                lastAnnouncedEvent = AnnouncerStateBridge.lastAnnouncement
+                lastAnnouncedEvent = AnnouncerStateBridge.lastAnnouncement,
+                hasOverlayPermission = FloatingOrbOverlayService.canDrawOverlay(appContext),
+                isFloatingOrbActive = settings.value.floatingOrbEnabled && FloatingOrbOverlayService.canDrawOverlay(appContext)
             )
         }
     }
@@ -1089,7 +1182,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         externalMicGuard.enabled = settings.value.externalMicCoexistenceEnabled
         val hasMic = hasMicrophonePermission()
         val allowMic = hasMic && enabled && settings.value.wakeWordEnabled &&
-            (isAppInForeground || !settings.value.externalMicCoexistenceEnabled) &&
+            (isAppInForeground || settings.value.backgroundKeepAliveEnabled) &&
             !externalMicGuard.isYieldedToExternalApp && !isRecordingVoiceprint && !isChatDictating && !isSessionActive()
         if (allowMic) {
             CallAnnouncerService.startGuard(appContext)
@@ -1455,6 +1548,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onToolCall = { callId: String, name: String, args: JSONObject ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
+                toolCalledInCurrentTurn = true
                 if (name.equals("web_search", ignoreCase = true)) {
                     val q = args.optString("query").trim()
                     _uiState.update { it.copy(toolFeedback = "Agent searching web: $q") }
@@ -1550,6 +1644,15 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 val ts = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
                 if (spokenByUser.isNotBlank()) {
                     sessionTurnLines.add("[$ts] ${targetSettings.ownerName}: $spokenByUser")
+                    // LIVE VOICE SAFETY NET: If user gave a clear YouTube / Multi-Task / Device command
+                    // and Gemini replied verbally WITHOUT calling the function tool, execute it locally now!
+                    if (!toolCalledInCurrentTurn &&
+                        !spokenByUser.equals(lastExecutedVoiceUtterance, ignoreCase = true) &&
+                        OmniCommandRouter.isLikelyActionableVoiceCommand(spokenByUser)
+                    ) {
+                        lastExecutedVoiceUtterance = spokenByUser
+                        executeOmniCommand(spokenByUser, speakResponse = false)
+                    }
                     val sig = SuzyEmotionEngine.analyzeContext(
                         latestUtterance = spokenByUser,
                         recentHistorySnippet = sessionTurnLines.takeLast(4).joinToString(" "),
@@ -2085,6 +2188,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         try { sensorManager?.unregisterListener(this) } catch (_: Exception) {}
         CallServiceBridge.onToggleMuteRequested = null
         CallServiceBridge.onStopCallRequested = null
+        FloatingOrbBridge.onToggleLiveCallRequested = null
+        FloatingOrbBridge.onToggleMuteRequested = null
+        FloatingOrbBridge.onQuickVoiceCommandReceived = null
         ScreenCaptureBridge.onFreshScreenFrame = null
         ScreenCaptureBridge.onScreenShareStoppedBySystem = null
         AnnouncerStateBridge.onPhoneCallIncomingDuringLiveSession = null

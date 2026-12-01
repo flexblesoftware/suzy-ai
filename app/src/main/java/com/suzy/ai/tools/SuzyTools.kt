@@ -11,6 +11,9 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.app.SearchManager
+import android.provider.AlarmClock
+import android.provider.MediaStore
 import android.provider.Settings
 import com.suzy.ai.service.SuzyAccessibilityService
 import kotlinx.coroutines.Dispatchers
@@ -585,6 +588,162 @@ class SuzyTools(private val context: Context) {
         }
     }
 
+    fun cleanYouTubeQuery(raw: String): String {
+        return raw
+            .replace(Regex("(?i)\\b(suji|suzy|vikram|youtube par|youtube pe|youtube mein|youtube me|youtube|yt|open karo|open|kholo|khol do|search karo|search kar|search|khojo|dhundo|play karo|play|chalao|chala do|bajao|baja do|lagao|laga do|dikhao|sunao|karo|kar do|please|par|pe|mein|me|us par|uspar|usme|us mein|wahan|koi|ek)\\b"), " ")
+            .replace(Regex("[।,.!?\"']"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    fun searchAndPlayOnYouTube(rawQuery: String, autoPlay: Boolean = false): String {
+        val cleanQuery = cleanYouTubeQuery(rawQuery)
+        val ytPackage = "com.google.android.youtube"
+        val hasYouTubeApp = try {
+            context.packageManager.getPackageInfo(ytPackage, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
+
+        if (cleanQuery.isBlank()) {
+            return if (hasYouTubeApp) {
+                try {
+                    val launch = context.packageManager.getLaunchIntentForPackage(ytPackage)
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(launch)
+                        "YouTube app open kar diya gaya hai"
+                    } else {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                        "YouTube open kar diya gaya hai"
+                    }
+                } catch (e: Exception) {
+                    "YouTube open error: ${e.message}"
+                }
+            } else {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                    "YouTube web open kar diya gaya hai"
+                } catch (e: Exception) {
+                    "YouTube open error: ${e.message}"
+                }
+            }
+        }
+
+        // 1. If user asked to PLAY a song directly on YouTube, try official Android Media Play From Search first!
+        if (autoPlay && hasYouTubeApp) {
+            try {
+                val playIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                    setPackage(ytPackage)
+                    putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                    putExtra(SearchManager.QUERY, cleanQuery)
+                    putExtra("query", cleanQuery)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                context.startActivity(playIntent)
+                if (SuzyAccessibilityService.isConnected()) {
+                    SuzyAccessibilityService.clickFirstYouTubeVideo(delayMs = 2400L)
+                }
+                return "YouTube par '$cleanQuery' search aur play kar diya gaya hai"
+            } catch (_: Exception) {
+            }
+        }
+
+        // 2. Official Android YouTube Native App Search Intent (Opens YouTube App DIRECTLY on Search Results!)
+        if (hasYouTubeApp) {
+            try {
+                val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
+                    setPackage(ytPackage)
+                    putExtra(SearchManager.QUERY, cleanQuery)
+                    putExtra("query", cleanQuery)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                context.startActivity(searchIntent)
+                if (autoPlay && SuzyAccessibilityService.isConnected()) {
+                    SuzyAccessibilityService.clickFirstYouTubeVideo(delayMs = 2300L)
+                }
+                return if (autoPlay) "YouTube par '$cleanQuery' search karke play trigger kar diya gaya hai"
+                else "YouTube par '$cleanQuery' search kar diya gaya hai"
+            } catch (_: Exception) {
+            }
+
+            // 3. Direct YouTube Deep Link targeted at YouTube package
+            try {
+                val deepUri = Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(cleanQuery)}")
+                val ytView = Intent(Intent.ACTION_VIEW, deepUri).apply {
+                    setPackage(ytPackage)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(ytView)
+                if (autoPlay && SuzyAccessibilityService.isConnected()) {
+                    SuzyAccessibilityService.clickFirstYouTubeVideo(delayMs = 2400L)
+                }
+                return "YouTube app par '$cleanQuery' search results khol diye gaye hain"
+            } catch (_: Exception) {
+            }
+        }
+
+        // 4. Universal Browser Fallback
+        return try {
+            val webUri = Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(cleanQuery)}")
+            context.startActivity(Intent(Intent.ACTION_VIEW, webUri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            "YouTube par '$cleanQuery' search khol diya gaya hai"
+        } catch (e: Exception) {
+            "YouTube search error: ${e.message}"
+        }
+    }
+
+    fun searchInBrowser(query: String): String {
+        val clean = query.trim()
+        if (clean.isBlank()) return "Search query batayein"
+        return try {
+            val uri = Uri.parse("https://www.google.com/search?q=${Uri.encode(clean)}")
+            context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            "Google par '$clean' search kar diya gaya hai"
+        } catch (e: Exception) {
+            "Browser search error: ${e.message}"
+        }
+    }
+
+    fun searchOnMaps(query: String): String {
+        val clean = query.trim()
+        if (clean.isBlank()) return openAppByName("Google Maps")
+        return try {
+            val uri = Uri.parse("geo:0,0?q=${Uri.encode(clean)}")
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                setPackage("com.google.android.apps.maps")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            }
+            "Google Maps par '$clean' search kar diya gaya hai"
+        } catch (e: Exception) {
+            "Maps search error: ${e.message}"
+        }
+    }
+
+    fun setSystemAlarm(hour24: Int, minute: Int, label: String = "Suzy Alarm"): String {
+        val h = hour24.coerceIn(0, 23)
+        val m = minute.coerceIn(0, 59)
+        return try {
+            val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                putExtra(AlarmClock.EXTRA_HOUR, h)
+                putExtra(AlarmClock.EXTRA_MINUTES, m)
+                putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "Suzy Alarm" })
+                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            String.format(Locale.US, "Alarm %02d:%02d (%s) set kar diya gaya hai", h, m, label)
+        } catch (e: Exception) {
+            "Alarm set error: ${e.message}"
+        }
+    }
+
     fun openCamera(): String {
         return try {
             val intent = Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
@@ -634,19 +793,34 @@ class SuzyTools(private val context: Context) {
                 val bat = getBatteryTelemetry()
                 "Battery ${bat.percent}%, ${if (bat.isCharging) "Charging" else "Discharging"}, Temp ${bat.tempCelsius}°C"
             }
-            "open_youtube_or_url" -> {
+            "youtube_search_and_play", "open_youtube_or_url" -> {
                 val query = args.optString("query", "")
-                val url = if (query.startsWith("http")) query
-                else if (query.isNotBlank()) "https://www.youtube.com/results?search_query=${Uri.encode(query)}"
-                else "https://www.youtube.com"
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    })
-                    "Opened $url"
-                } catch (e: Exception) {
-                    "Failed to open URL: ${e.message}"
+                val autoPlay = args.optBoolean("auto_play", false)
+                if (query.startsWith("http", ignoreCase = true)) {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(query)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                        "Opened $query"
+                    } catch (e: Exception) {
+                        "Failed to open URL: ${e.message}"
+                    }
+                } else {
+                    searchAndPlayOnYouTube(query, autoPlay)
                 }
+            }
+            "search_web_browser" -> {
+                searchInBrowser(args.optString("query", ""))
+            }
+            "search_maps" -> {
+                searchOnMaps(args.optString("query", ""))
+            }
+            "set_alarm" -> {
+                setSystemAlarm(
+                    args.optInt("hour", 7),
+                    args.optInt("minute", 0),
+                    args.optString("label", "Suzy Alarm")
+                )
             }
             "control_app" -> {
                 val action = args.optString("action", "open").lowercase().trim()

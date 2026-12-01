@@ -163,6 +163,28 @@ object OpenAiCompatChatClient {
             put(JSONObject().apply {
                 put("type", "function")
                 put("function", JSONObject().apply {
+                    put("name", "youtube_search_and_play")
+                    put("description", "Open YouTube app and directly search or play any song, artist, or video.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "object")
+                        put("properties", JSONObject().apply {
+                            put("query", JSONObject().apply {
+                                put("type", "string")
+                                put("description", "Exact song or video name to search on YouTube")
+                            })
+                            put("auto_play", JSONObject().apply {
+                                put("type", "boolean")
+                                put("description", "true to play automatically, false to show search results")
+                            })
+                        })
+                        put("required", JSONArray().put("query"))
+                    })
+                })
+            })
+
+            put(JSONObject().apply {
+                put("type", "function")
+                put("function", JSONObject().apply {
                     put("name", "web_search")
                     put("description", "Search the live internet for up-to-date news, weather, prices, sports scores, facts, or technical documentation.")
                     put("parameters", JSONObject().apply {

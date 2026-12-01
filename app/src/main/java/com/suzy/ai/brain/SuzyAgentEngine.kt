@@ -166,6 +166,12 @@ object SuzyAgentEngine {
                 }
             }
 
+            "youtube_search_and_play" -> {
+                val q = args.optString("query").trim()
+                val autoPlay = args.optBoolean("auto_play", false)
+                Triple("VERIFIED", "LOW", tools.searchAndPlayOnYouTube(q, autoPlay))
+            }
+
             "web_search" -> {
                 if (!settings.webSearchEnabled) {
                     Triple("BLOCKED", "LOW", "Web Search is currently disabled in Settings > 3. Live Web Search Studio.")

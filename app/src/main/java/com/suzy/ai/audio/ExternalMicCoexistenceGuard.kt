@@ -137,22 +137,9 @@ class ExternalMicCoexistenceGuard(
             }
         }
 
-        // Only inspect external foreground apps when Suzy itself is NOT in foreground
-        if (!isSuzyInForeground) {
-            val fgPkg = detectRecentForegroundEventPackage()
-            if (fgPkg != null && fgPkg != context.packageName && externalVoicePackages.contains(fgPkg)) {
-                cooldownUntilMs = now + 5_000L
-                val niceName = when {
-                    fgPkg.contains("bard") -> "Google Gemini"
-                    fgPkg.contains("claude") -> "Claude AI"
-                    fgPkg.contains("chatgpt") -> "ChatGPT"
-                    fgPkg.contains("whatsapp") -> "WhatsApp"
-                    else -> "Voice App"
-                }
-                setYieldState(true, "Mic Yielded to $niceName")
-                return
-            }
-        }
+        // Keep Suzy ALIVE in background when user uses YouTube, WhatsApp, Chrome, etc.!
+        // Only yield automatically if another app is genuinely actively capturing the microphone
+        // (handled by AudioRecordingConfiguration above) or if user triggers Manual Mic Yield.
 
         if (now < cooldownUntilMs) {
             if (!isYieldedToExternalApp) {

@@ -166,6 +166,8 @@ fun SettingsScreen(
     var cornerRadius by remember(current) { mutableIntStateOf(current.cornerRadiusDp) }
 
     var wakeWord by remember(current) { mutableStateOf(current.wakeWordEnabled) }
+    var backgroundKeepAlive by remember(current) { mutableStateOf(current.backgroundKeepAliveEnabled) }
+    var floatingOrbEnabled by remember(current) { mutableStateOf(current.floatingOrbEnabled) }
     var customWakePhrase by remember(current) { mutableStateOf(current.customWakePhrase) }
     var shakeToCall by remember(current) { mutableStateOf(current.shakeToCallEnabled) }
     var flipToMute by remember(current) { mutableStateOf(current.flipToMuteEnabled) }
@@ -243,6 +245,8 @@ fun SettingsScreen(
                 layoutMode = layoutMode,
                 cornerRadiusDp = cornerRadius,
                 wakeWordEnabled = wakeWord,
+                backgroundKeepAliveEnabled = backgroundKeepAlive,
+                floatingOrbEnabled = floatingOrbEnabled,
                 customWakePhrase = customWakePhrase,
                 shakeToCallEnabled = shakeToCall,
                 flipToMuteEnabled = flipToMute,
@@ -998,6 +1002,20 @@ fun SettingsScreen(
                     5 -> {
                         GlassCard(accentBorder = Color(0xFF34D399), modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Always-Alive Background Service", color = Color(0xFF34D399), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        Text("Doosre apps (YouTube/WhatsApp) kholne par bhi Suzy zinda rahegi", color = TextSecondary, fontSize = 11.sp)
+                                    }
+                                    Switch(checked = backgroundKeepAlive, onCheckedChange = { backgroundKeepAlive = it })
+                                }
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Floating Mini-ORB (Display Over Apps)", color = NeonCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        Text("Doosre apps ke upar draggable glowing Mini-ORB bubble dikhaye", color = TextSecondary, fontSize = 11.sp)
+                                    }
+                                    Switch(checked = floatingOrbEnabled, onCheckedChange = { floatingOrbEnabled = it })
+                                }
                                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                                     Text("Hands-Free Wake Word", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                     Switch(checked = wakeWord, onCheckedChange = { wakeWord = it })

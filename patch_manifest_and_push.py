@@ -22,6 +22,10 @@ if os.path.exists(manifest_path):
         '<uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />',
         '<uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />',
         '<uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />',
+        '<uses-permission android:name="android.permission.WAKE_LOCK" />',
+        '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />',
+        '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />',
+        '<uses-permission android:name="com.android.alarm.permission.SET_ALARM" />',
     ]
 
     for perm in perms_to_add:
@@ -62,6 +66,19 @@ if os.path.exists(manifest_path):
 '''
     if "ScreenCaptureService" not in xml:
         xml = xml.replace('</application>', f'{screen_capture_block}    </application>', 1)
+
+    floating_orb_block = '''
+        <service
+            android:name=".service.FloatingOrbOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Always-Alive Floating AI Assistant Overlay" />
+        </service>
+'''
+    if "FloatingOrbOverlayService" not in xml:
+        xml = xml.replace('</application>', f'{floating_orb_block}    </application>', 1)
 
     queries_block = '''
     <queries>

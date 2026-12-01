@@ -141,4 +141,22 @@ class SuzyPhase4UnitTests {
             )
         )
     }
+
+    @Test
+    fun testYouTubeHindiOpenAndSearchMerge() {
+        val steps = JarvisMacroEngine.splitNaturalChain("YouTube खोलो और YouTube पर Kesariya song सर्च करो")
+        assertEquals(1, steps.size)
+        assertTrue(steps[0].startsWith("youtube_search_play:"))
+        assertTrue(steps[0].contains("Kesariya", ignoreCase = true))
+    }
+
+    @Test
+    fun testSingleCommandCommaLessMultiTaskPipeline() {
+        val steps = JarvisMacroEngine.splitNaturalChain("Flashlight on karo brightness 70% karo aur YouTube kholo us par Arijit Singh song chalao")
+        assertEquals(3, steps.size)
+        assertEquals("Flashlight on karo", steps[0])
+        assertEquals("brightness 70% karo", steps[1])
+        assertTrue(steps[2].startsWith("youtube_search_play:"))
+        assertTrue(steps[2].endsWith("|true"))
+    }
 }
