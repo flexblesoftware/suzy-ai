@@ -137,15 +137,23 @@ class ScreenVisionOverlayService : Service() {
     }
 
     private class NeonEdgeGlowView(context: Context) : View(context) {
-        private val outerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val wideAuraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
         }
-        private val coreLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val midGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+        }
+        private val coreRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
         }
         private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.argb(210, 12, 16, 36)
+            color = Color.argb(215, 10, 14, 32)
+        }
+        private val badgeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.argb(180, 34, 211, 238)
+            strokeWidth = 2f
         }
         private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(34, 211, 238)
@@ -154,27 +162,30 @@ class ScreenVisionOverlayService : Service() {
             textAlign = Paint.Align.CENTER
         }
 
-        private val neonColors = intArrayOf(
+        // Seamless vertical neon wave palette (repeats cleanly from top to bottom)
+        private val neonWaveColors = intArrayOf(
             Color.rgb(34, 211, 238),   // Neon Cyan
+            Color.rgb(59, 130, 246),   // Electric Blue
             Color.rgb(168, 85, 247),   // Neon Purple
             Color.rgb(236, 72, 153),   // Neon Pink
             Color.rgb(52, 211, 153),   // Emerald Neon
-            Color.rgb(245, 158, 11),   // Solar Gold
-            Color.rgb(34, 211, 238)    // Wrap Cyan
+            Color.rgb(34, 211, 238)    // Seamless wrap back to Cyan
         )
 
+        private var cachedHeight = 0f
+        private var verticalShader: LinearGradient? = null
         private val shaderMatrix = Matrix()
-        private var currentDegrees = 0f
+        private var flowFraction = 0f
         private var pulseAlpha = 1.0f
 
-        private val animator = ValueAnimator.ofFloat(0f, 360f).apply {
-            duration = 3200L
+        private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 2400L
             repeatCount = ValueAnimator.INFINITE
             interpolator = LinearInterpolator()
             addUpdateListener {
-                currentDegrees = it.animatedValue as Float
-                val rad = Math.toRadians((currentDegrees * 2f).toDouble())
-                pulseAlpha = (0.78f + 0.22f * Math.sin(rad).toFloat()).coerceIn(0.65f, 1.0f)
+                flowFraction = it.animatedValue as Float
+                val rad = flowFraction * 2.0 * Math.PI
+                pulseAlpha = (0.84f + 0.16f * Math.sin(rad).toFloat()).coerceIn(0.75f, 1.0f)
                 invalidate()
             }
         }
@@ -195,35 +206,58 @@ class ScreenVisionOverlayService : Service() {
             if (w <= 0f || h <= 0f) return
 
             val density = resources.displayMetrics.density
-            val outerStroke = 14f * density
-            val coreStroke = 3.5f * density
-            val cornerRadius = 26f * density
+            val wideStroke = 20f * density
+            val midStroke = 8f * density
+            val coreStroke = 3.2f * density
+            val cornerRadius = 28f * density
 
-            val gradient = LinearGradient(0f, 0f, w, h, neonColors, null, Shader.TileMode.MIRROR)
+            // Rebuild vertical shader only when view height changes
+            val cycleSpan = h * 1.5f
+            if (verticalShader == null || cachedHeight != h) {
+                cachedHeight = h
+                verticalShader = LinearGradient(
+                    0f, 0f,
+                    0f, cycleSpan,
+                    neonWaveColors,
+                    null,
+                    Shader.TileMode.REPEAT
+                )
+            }
+
+            // Translate gradient strictly DOWNWARDS (top -> bottom) with ZERO rotation
+            val shiftY = flowFraction * cycleSpan
             shaderMatrix.reset()
-            shaderMatrix.setRotate(currentDegrees, w / 2f, h / 2f)
-            gradient.setLocalMatrix(shaderMatrix)
+            shaderMatrix.setTranslate(0f, shiftY)
+            verticalShader?.setLocalMatrix(shaderMatrix)
 
-            outerGlowPaint.shader = gradient
-            outerGlowPaint.strokeWidth = outerStroke
-            outerGlowPaint.alpha = (95 * pulseAlpha).toInt()
+            // 1. Soft outer neon aura along all 4 screen edges
+            wideAuraPaint.shader = verticalShader
+            wideAuraPaint.strokeWidth = wideStroke
+            wideAuraPaint.alpha = (58 * pulseAlpha).toInt()
+            val wideRect = RectF(wideStroke / 2f, wideStroke / 2f, w - wideStroke / 2f, h - wideStroke / 2f)
+            canvas.drawRoundRect(wideRect, cornerRadius, cornerRadius, wideAuraPaint)
 
-            coreLinePaint.shader = gradient
-            coreLinePaint.strokeWidth = coreStroke
-            coreLinePaint.alpha = (245 * pulseAlpha).toInt()
+            // 2. Medium luminous neon glow along all 4 screen edges
+            midGlowPaint.shader = verticalShader
+            midGlowPaint.strokeWidth = midStroke
+            midGlowPaint.alpha = (135 * pulseAlpha).toInt()
+            val midRect = RectF(midStroke / 2f, midStroke / 2f, w - midStroke / 2f, h - midStroke / 2f)
+            canvas.drawRoundRect(midRect, cornerRadius, cornerRadius, midGlowPaint)
 
-            val outerRect = RectF(outerStroke / 2f, outerStroke / 2f, w - outerStroke / 2f, h - outerStroke / 2f)
-            canvas.drawRoundRect(outerRect, cornerRadius, cornerRadius, outerGlowPaint)
-
+            // 3. Sharp bright inner neon rim locked to all 4 screen edges
+            coreRimPaint.shader = verticalShader
+            coreRimPaint.strokeWidth = coreStroke
+            coreRimPaint.alpha = (250 * pulseAlpha).toInt()
             val coreRect = RectF(coreStroke / 2f, coreStroke / 2f, w - coreStroke / 2f, h - coreStroke / 2f)
-            canvas.drawRoundRect(coreRect, cornerRadius, cornerRadius, coreLinePaint)
+            canvas.drawRoundRect(coreRect, cornerRadius, cornerRadius, coreRimPaint)
 
-            // Subtle floating pill at top-center
-            val pillW = 190f * density
+            // Compact top-center indicator pill
+            val pillW = 196f * density
             val pillH = 22f * density
             val topY = 34f * density
             val pillRect = RectF((w - pillW) / 2f, topY, (w + pillW) / 2f, topY + pillH)
             canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, badgeBgPaint)
+            canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, badgeStrokePaint)
             badgeTextPaint.textSize = 10f * density
             canvas.drawText("SUZY VISION • WATCHING SCREEN", w / 2f, topY + pillH * 0.68f, badgeTextPaint)
         }

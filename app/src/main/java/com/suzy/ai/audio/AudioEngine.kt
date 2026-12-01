@@ -1,9 +1,12 @@
 package com.suzy.ai.audio
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -13,257 +16,445 @@ import android.media.ToneGenerator
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
-import android.os.Process
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.max
 import kotlin.math.sqrt
 
 class AudioEngine(
-    context: Context,
+    private val context: Context,
     private val scope: CoroutineScope
 ) {
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private var audioRecord: AudioRecord? = null
-    private var audioTrack: AudioTrack? = null
-    private var echoCanceler: AcousticEchoCanceler? = null
-    private var noiseSuppressor: NoiseSuppressor? = null
-    private var recordJob: Job? = null
-    private var playbackJob: Job? = null
-    private var playbackChannel: Channel<ByteArray>? = null
+    companion object {
+        const val SAMPLE_RATE_IN = 16000
+        const val SAMPLE_RATE_OUT = 24000
+    }
+
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     @Volatile
     var isMuted: Boolean = false
 
     @Volatile
-    var isSpeakerOn: Boolean = true
+    var isRecording: Boolean = false
+        private set
 
-    companion object {
-        const val INPUT_SAMPLE_RATE = 16000
-        const val OUTPUT_SAMPLE_RATE = 24000
-        const val SILENCE_THRESHOLD = 0.014f
+    @Volatile
+    private var focusPausedBySystem: Boolean = false
+
+    private var recordJob: Job? = null
+    private var audioRecord: AudioRecord? = null
+    private var echoCanceler: AcousticEchoCanceler? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
+
+    private var audioTrack: AudioTrack? = null
+    private val playbackLock = Any()
+
+    private var focusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus: Boolean = false
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                focusPausedBySystem = true
+                isMuted = true
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                focusPausedBySystem = true
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                focusPausedBySystem = false
+            }
+        }
     }
 
-    fun playUiChime(connected: Boolean) {
+    fun hasRecordPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun requestAudioFocus(): Boolean {
+        val am = audioManager ?: return false
+        if (hasAudioFocus) return true
+        return try {
+            val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setWillPauseWhenDucked(false)
+                    .setOnAudioFocusChangeListener(focusChangeListener)
+                    .build()
+                focusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    focusChangeListener,
+                    AudioManager.STREAM_VOICE_CALL,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+                )
+            }
+            hasAudioFocus = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            hasAudioFocus
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun abandonAudioFocus() {
+        val am = audioManager ?: return
         try {
-            val tg = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 50)
-            val tone = if (connected) ToneGenerator.TONE_PROP_BEEP2 else ToneGenerator.TONE_PROP_NACK
-            tg.startTone(tone, 120)
-            scope.launch(Dispatchers.IO) {
-                delay(200)
-                try { tg.release() } catch (_: Exception) {}
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+                focusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(focusChangeListener)
             }
         } catch (_: Exception) {
+        } finally {
+            hasAudioFocus = false
+            focusPausedBySystem = false
         }
     }
 
     fun setSpeakerphone(enabled: Boolean) {
-        isSpeakerOn = enabled
+        val am = audioManager ?: return
         try {
-            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val targetType = if (enabled) {
                     AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                 } else {
                     AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
                 }
-                val device = audioManager.availableCommunicationDevices.firstOrNull {
-                    it.type == targetType
-                }
+                val device = am.availableCommunicationDevices.firstOrNull { it.type == targetType }
                 if (device != null) {
-                    audioManager.setCommunicationDevice(device)
+                    am.setCommunicationDevice(device)
+                } else if (!enabled) {
+                    am.clearCommunicationDevice()
                 }
             }
             @Suppress("DEPRECATION")
-            audioManager.isSpeakerphoneOn = enabled
+            am.isSpeakerphoneOn = enabled
         } catch (_: Exception) {
         }
+    }
+
+    /**
+     * Plays a crisp, low-latency feedback chime when the microphone turns ON (ascending tone)
+     * or turns OFF / muted (descending tone).
+     */
+    fun playMicToggleSound(isMicOn: Boolean) {
+        scope.launch(Dispatchers.IO) {
+            var tg: ToneGenerator? = null
+            try {
+                tg = ToneGenerator(AudioManager.STREAM_MUSIC, 82)
+                if (isMicOn) {
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 95)
+                    delay(105L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 130)
+                    delay(145L)
+                } else {
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 95)
+                    delay(105L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
+                    delay(145L)
+                }
+            } catch (_: Exception) {
+            } finally {
+                try { tg?.release() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    fun playUiChime(isStart: Boolean) {
+        playMicToggleSound(isStart)
     }
 
     @SuppressLint("MissingPermission")
-    fun startRecording(
-        onAudioChunk: (ByteArray) -> Unit,
-        onAmplitude: (Float) -> Unit
-    ) {
-        stopRecording()
-
+    private fun createValidatedAudioRecord(): AudioRecord? {
+        if (!hasRecordPermission()) return null
         val minBuf = AudioRecord.getMinBufferSize(
-            INPUT_SAMPLE_RATE,
+            SAMPLE_RATE_IN,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(2560)
+        )
+        if (minBuf <= 0) return null
+        val bufferSize = max(minBuf * 2, 4096)
 
-        val recorder = AudioRecord(
+        val sources = intArrayOf(
             MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-            INPUT_SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            minBuf * 2
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC
         )
 
-        if (AcousticEchoCanceler.isAvailable()) {
-            echoCanceler = AcousticEchoCanceler.create(recorder.audioSessionId)?.apply {
-                enabled = true
+        for (src in sources) {
+            var candidate: AudioRecord? = null
+            try {
+                candidate = AudioRecord(
+                    src,
+                    SAMPLE_RATE_IN,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferSize
+                )
+                if (candidate.state == AudioRecord.STATE_INITIALIZED) {
+                    attachHardwareAudioEffects(candidate.audioSessionId)
+                    return candidate
+                }
+            } catch (_: Exception) {
             }
+            try { candidate?.release() } catch (_: Exception) {}
         }
-        if (NoiseSuppressor.isAvailable()) {
-            noiseSuppressor = NoiseSuppressor.create(recorder.audioSessionId)?.apply {
-                enabled = true
-            }
-        }
+        return null
+    }
 
-        audioRecord = recorder
-        recorder.startRecording()
-
-        recordJob = scope.launch(Dispatchers.IO) {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-            val buffer = ByteArray(1280) // 40ms ultra-fast chunks at 16kHz 16-bit mono
-            val silenceChunk = ByteArray(1280)
-
-            while (isActive) {
-                val read = recorder.read(buffer, 0, buffer.size)
-                if (read > 0) {
-                    if (isMuted) {
-                        onAmplitude(0f)
-                        onAudioChunk(silenceChunk)
-                        continue
-                    }
-                    val chunk = buffer.copyOf(read)
-                    val rms = computeRms(chunk)
-
-                    if (rms < SILENCE_THRESHOLD) {
-                        onAmplitude(0f)
-                        onAudioChunk(silenceChunk)
-                    } else {
-                        onAmplitude(rms)
-                        onAudioChunk(chunk)
-                    }
+    private fun attachHardwareAudioEffects(sessionId: Int) {
+        try {
+            if (AcousticEchoCanceler.isAvailable()) {
+                echoCanceler?.release()
+                echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply {
+                    enabled = true
                 }
             }
+        } catch (_: Exception) {
         }
+        try {
+            if (NoiseSuppressor.isAvailable()) {
+                noiseSuppressor?.release()
+                noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply {
+                    enabled = true
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseHardwareAudioEffects() {
+        try { echoCanceler?.release() } catch (_: Exception) {}
+        echoCanceler = null
+        try { noiseSuppressor?.release() } catch (_: Exception) {}
+        noiseSuppressor = null
+    }
+
+    fun startRecording(
+        onAudioChunk: (ByteArray) -> Unit,
+        onAmplitude: (Float) -> Unit,
+        onError: (String) -> Unit = {}
+    ) {
+        if (!hasRecordPermission()) {
+            onError("Microphone permission (RECORD_AUDIO) is not granted")
+            return
+        }
+
+        stopRecordingOnly()
+        requestAudioFocus()
+
+        recordJob = scope.launch(Dispatchers.IO) {
+            val recorder = createValidatedAudioRecord()
+            if (recorder == null) {
+                isRecording = false
+                onError("Unable to initialize microphone hardware (busy or unavailable)")
+                return@launch
+            }
+            audioRecord = recorder
+
+            val chunkBytes = ByteArray(1280) // 40ms frame at 16kHz 16-bit mono
+            var consecutiveReadErrors = 0
+
+            try {
+                recorder.startRecording()
+                if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    onError("Microphone failed to enter recording state")
+                    return@launch
+                }
+                isRecording = true
+
+                while (isActive && isRecording) {
+                    if (isMuted || focusPausedBySystem) {
+                        onAmplitude(0f)
+                        delay(80L)
+                        continue
+                    }
+
+                    val read = recorder.read(chunkBytes, 0, chunkBytes.size)
+                    if (read > 0) {
+                        consecutiveReadErrors = 0
+                        val copy = chunkBytes.copyOf(read)
+                        onAudioChunk(copy)
+
+                        var sumSq = 0.0
+                        var samples = 0
+                        var i = 0
+                        while (i + 1 < read) {
+                            val lo = chunkBytes[i].toInt() and 0xFF
+                            val hi = chunkBytes[i + 1].toInt()
+                            val sample = (hi shl 8) or lo
+                            sumSq += (sample * sample).toDouble()
+                            samples++
+                            i += 2
+                        }
+                        val rms = if (samples > 0) sqrt(sumSq / samples) else 0.0
+                        val normAmp = (rms / 7500.0).toFloat().coerceIn(0f, 1f)
+                        onAmplitude(normAmp)
+                    } else if (read < 0) {
+                        consecutiveReadErrors++
+                        if (consecutiveReadErrors >= 10) {
+                            onError("Microphone stream interrupted (code $read)")
+                            break
+                        }
+                        delay(50L)
+                    }
+                }
+            } catch (e: Exception) {
+                if (isActive) {
+                    onError("Microphone error: ${e.message ?: "Stream stopped"}")
+                }
+            } finally {
+                isRecording = false
+                try { recorder.stop() } catch (_: Exception) {}
+                try { recorder.release() } catch (_: Exception) {}
+                if (audioRecord === recorder) {
+                    audioRecord = null
+                }
+                releaseHardwareAudioEffects()
+            }
+        }
+    }
+
+    private fun stopRecordingOnly() {
+        isRecording = false
+        recordJob?.cancel()
+        recordJob = null
+        try { audioRecord?.stop() } catch (_: Exception) {}
+        try { audioRecord?.release() } catch (_: Exception) {}
+        audioRecord = null
+        releaseHardwareAudioEffects()
     }
 
     fun startPlayback() {
-        stopPlayback()
-        setSpeakerphone(isSpeakerOn)
+        synchronized(playbackLock) {
+            if (audioTrack != null && audioTrack?.state == AudioTrack.STATE_INITIALIZED) {
+                try {
+                    if (audioTrack?.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                        audioTrack?.play()
+                    }
+                } catch (_: Exception) {
+                }
+                return
+            }
+            try { audioTrack?.release() } catch (_: Exception) {}
+            audioTrack = null
 
-        val minBuf = AudioTrack.getMinBufferSize(
-            OUTPUT_SAMPLE_RATE,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(1920)
-
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
+            val minBuf = AudioTrack.getMinBufferSize(
+                SAMPLE_RATE_OUT,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            val bufSize = max(minBuf * 2, 8192)
+            try {
+                val attrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
+                val format = AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(OUTPUT_SAMPLE_RATE)
+                    .setSampleRate(SAMPLE_RATE_OUT)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
-            )
-            .setBufferSizeInBytes(minBuf)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
-
-        audioTrack = track
-        track.play()
-
-        val channel = Channel<ByteArray>(Channel.UNLIMITED)
-        playbackChannel = channel
-        playbackJob = scope.launch(Dispatchers.IO) {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-            for (chunk in channel) {
-                if (!isActive) break
-                try {
-                    track.write(chunk, 0, chunk.size)
-                } catch (_: Exception) {
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(bufSize)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+                if (track.state == AudioTrack.STATE_INITIALIZED) {
+                    track.play()
+                    audioTrack = track
+                } else {
+                    track.release()
                 }
+            } catch (_: Exception) {
             }
         }
     }
 
-    fun playPcmChunk(pcmBytes: ByteArray, onAmplitude: (Float) -> Unit) {
-        onAmplitude(computeRms(pcmBytes))
-        playbackChannel?.trySend(pcmBytes)
+    fun playPcmChunk(pcmBytes: ByteArray, onAmplitude: (Float) -> Unit = {}) {
+        if (pcmBytes.isEmpty()) return
+        synchronized(playbackLock) {
+            if (audioTrack == null || audioTrack?.state != AudioTrack.STATE_INITIALIZED) {
+                startPlayback()
+            }
+            val track = audioTrack ?: return
+            try {
+                if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                    track.play()
+                }
+                track.write(pcmBytes, 0, pcmBytes.size)
+            } catch (_: Exception) {
+            }
+        }
+
+        var sumSq = 0.0
+        var samples = 0
+        var i = 0
+        while (i + 1 < pcmBytes.size) {
+            val lo = pcmBytes[i].toInt() and 0xFF
+            val hi = pcmBytes[i + 1].toInt()
+            val sample = (hi shl 8) or lo
+            sumSq += (sample * sample).toDouble()
+            samples++
+            i += 2
+        }
+        val rms = if (samples > 0) sqrt(sumSq / samples) else 0.0
+        onAmplitude((rms / 8500.0).toFloat().coerceIn(0f, 1f))
     }
 
     fun flushPlayback() {
-        try {
-            while (playbackChannel?.tryReceive()?.isSuccess == true) {
-                // Drain queued audio immediately
+        synchronized(playbackLock) {
+            val track = audioTrack ?: return
+            try {
+                track.pause()
+                track.flush()
+                track.play()
+            } catch (_: Exception) {
             }
-            audioTrack?.pause()
-            audioTrack?.flush()
-            audioTrack?.play()
-        } catch (_: Exception) {
         }
-    }
-
-    fun stopRecording() {
-        recordJob?.cancel()
-        recordJob = null
-        try {
-            echoCanceler?.release()
-            noiseSuppressor?.release()
-            audioRecord?.stop()
-            audioRecord?.release()
-        } catch (_: Exception) {
-        }
-        echoCanceler = null
-        noiseSuppressor = null
-        audioRecord = null
-    }
-
-    fun stopPlayback() {
-        playbackChannel?.close()
-        playbackChannel = null
-        playbackJob?.cancel()
-        playbackJob = null
-        try {
-            audioTrack?.stop()
-            audioTrack?.release()
-        } catch (_: Exception) {
-        }
-        audioTrack = null
     }
 
     fun releaseAll() {
-        stopRecording()
-        stopPlayback()
+        stopRecordingOnly()
+        synchronized(playbackLock) {
+            try { audioTrack?.pause() } catch (_: Exception) {}
+            try { audioTrack?.flush() } catch (_: Exception) {}
+            try { audioTrack?.stop() } catch (_: Exception) {}
+            try { audioTrack?.release() } catch (_: Exception) {}
+            audioTrack = null
+        }
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                audioManager.clearCommunicationDevice()
+            audioManager?.let { am ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    am.clearCommunicationDevice()
+                }
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = false
+                am.mode = AudioManager.MODE_NORMAL
             }
-            @Suppress("DEPRECATION")
-            audioManager.isSpeakerphoneOn = false
-            audioManager.mode = AudioManager.MODE_NORMAL
         } catch (_: Exception) {
         }
-    }
-
-    private fun computeRms(pcm: ByteArray): Float {
-        if (pcm.size < 2) return 0f
-        var sum = 0.0
-        var count = 0
-        var i = 0
-        while (i < pcm.size - 1) {
-            val sample = ((pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 0xFF)).toShort().toDouble()
-            sum += sample * sample
-            count++
-            i += 2
-        }
-        if (count == 0) return 0f
-        val rms = sqrt(sum / count) / 32768.0
-        return (rms * 4.5).toFloat().coerceIn(0f, 1f)
+        abandonAudioFocus()
     }
 }

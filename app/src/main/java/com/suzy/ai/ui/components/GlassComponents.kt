@@ -23,8 +23,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.dp
 import com.suzy.ai.data.SuzyCatalog
 import com.suzy.ai.service.ScreenVisionBridge
@@ -81,62 +81,80 @@ fun GlassBackground(
 
 @Composable
 fun ScreenVisionNeonBorder() {
-    val transition = rememberInfiniteTransition(label = "vision_neon_border")
-    val rotation by transition.animateFloat(
+    val transition = rememberInfiniteTransition(label = "vision_neon_flow")
+    val flowProgress by transition.animateFloat(
         initialValue = 0f,
-        targetValue = 360f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(2800, easing = LinearEasing),
+            animation = tween(2400, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "neon_sweep_angle"
+        label = "neon_top_to_bottom_flow"
     )
     val glowPulse by transition.animateFloat(
-        initialValue = 0.65f,
+        initialValue = 0.82f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1100, easing = LinearEasing),
+            animation = tween(1200, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "neon_pulse"
     )
 
-    val rainbowColors = listOf(
+    val neonWaveColors = listOf(
         NeonCyan,
+        Color(0xFF3B82F6),
         NeonPurple,
         NeonPink,
         Color(0xFF34D399),
-        Color(0xFFF59E0B),
         NeonCyan
     )
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        val center = Offset(w / 2f, h / 2f)
-        val outerStroke = 14.dp.toPx()
-        val innerStroke = 3.5.dp.toPx()
-        val radius = CornerRadius(24.dp.toPx(), 24.dp.toPx())
+        val wideStroke = 18.dp.toPx()
+        val midStroke = 7.dp.toPx()
+        val innerStroke = 3.dp.toPx()
+        val radius = CornerRadius(26.dp.toPx(), 26.dp.toPx())
 
-        rotate(rotation, pivot = center) {
-            val sweep = Brush.sweepGradient(rainbowColors, center = center)
-            drawRoundRect(
-                brush = sweep,
-                topLeft = Offset(outerStroke / 2f, outerStroke / 2f),
-                size = Size(w - outerStroke, h - outerStroke),
-                cornerRadius = radius,
-                alpha = 0.36f * glowPulse,
-                style = Stroke(width = outerStroke)
-            )
-            drawRoundRect(
-                brush = sweep,
-                topLeft = Offset(innerStroke / 2f, innerStroke / 2f),
-                size = Size(w - innerStroke, h - innerStroke),
-                cornerRadius = radius,
-                alpha = 0.95f * glowPulse,
-                style = Stroke(width = innerStroke)
-            )
-        }
+        // Vertical gradient translating smoothly from TOP to BOTTOM along all 4 edges (zero rotation!)
+        val cycleSpan = h * 1.5f
+        val offsetY = flowProgress * cycleSpan
+        val verticalFlowBrush = Brush.verticalGradient(
+            colors = neonWaveColors,
+            startY = offsetY - cycleSpan,
+            endY = offsetY,
+            tileMode = TileMode.Repeated
+        )
+
+        // 1. Soft outer neon aura
+        drawRoundRect(
+            brush = verticalFlowBrush,
+            topLeft = Offset(wideStroke / 2f, wideStroke / 2f),
+            size = Size(w - wideStroke, h - wideStroke),
+            cornerRadius = radius,
+            alpha = 0.24f * glowPulse,
+            style = Stroke(width = wideStroke)
+        )
+        // 2. Medium luminous edge glow
+        drawRoundRect(
+            brush = verticalFlowBrush,
+            topLeft = Offset(midStroke / 2f, midStroke / 2f),
+            size = Size(w - midStroke, h - midStroke),
+            cornerRadius = radius,
+            alpha = 0.52f * glowPulse,
+            style = Stroke(width = midStroke)
+        )
+        // 3. Crisp neon border locked cleanly to all 4 screen edges
+        drawRoundRect(
+            brush = verticalFlowBrush,
+            topLeft = Offset(innerStroke / 2f, innerStroke / 2f),
+            size = Size(w - innerStroke, h - innerStroke),
+            cornerRadius = radius,
+            alpha = 0.96f * glowPulse,
+            style = Stroke(width = innerStroke)
+        )
     }
 }
 

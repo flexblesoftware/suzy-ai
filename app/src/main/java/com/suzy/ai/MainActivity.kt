@@ -211,6 +211,7 @@ class MainActivity : ComponentActivity() {
                         onTogglePinMemory = { vm.togglePinMemory(it) },
                         onSendChatMessage = { msg, imgB64, lbl -> vm.sendChatMessage(msg, imgB64, lbl) },
                         onSpeakInGeminiVoice = { vm.speakTextInGeminiVoice(it) },
+                        onSetDictationActive = { vm.setChatDictationActive(it) },
                         onClearChat = { vm.clearChatHistory() },
                         onClearTranscripts = { vm.clearCallTranscripts() },
                         onStopChatGeneration = { vm.stopChatGeneration() },

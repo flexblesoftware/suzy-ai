@@ -1,12 +1,28 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -e
-echo "[1/5] Cleaning deprecated files..."
+echo "[1/5] Removing unused/filler screens & deprecated files..."
 rm -f app/src/main/java/com/suzy/ai/network/GeminiChatClient.kt
+rm -f app/src/main/java/com/suzy/ai/ui/screens/DiceAndCoinScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/QuickTemplatesScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/StopwatchScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/QuickShareScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/HabitTrackerScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/EmergencySosScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/CallHistoryScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/QuickNotesScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/FavouriteContactsScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/UniversalSearchScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/DailyBriefingScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/SmartUtilitiesScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/CommandCheatSheetScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/DeviceInfoScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/AppLauncherScreen.kt \
+      app/src/main/java/com/suzy/ai/ui/screens/FocusTimerScreen.kt
 echo "[2/5] Patching AndroidManifest.xml..."
 python3 patch_manifest_and_push.py
-echo "[3/5] Staging Suzy AI v12.0 Ultra-Pro Agent + 4-Sided Neon Screen Vision..."
+echo "[3/5] Staging Suzy AI v13.3 Ultra Clean Core..."
 git add -A
-git commit -m "Suzy AI v12.0 Ultra-Pro Agent: 4-Sided Neon Screen Vision, Real-Time Screen Analysis, Full CRUD & Action Dock" || true
+git commit -m "Suzy AI v13.3: Remove all unused filler screens & fix clean Hub build" || true
 echo "[4/5] Pushing to GitHub..."
 git push
 echo "[5/5] Watching GitHub Actions Cloud Build..."

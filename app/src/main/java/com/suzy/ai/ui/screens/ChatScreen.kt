@@ -3,7 +3,10 @@ package com.suzy.ai.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -94,6 +97,7 @@ fun ChatScreen(
     onRegenerateLast: () -> Unit = {},
     onSendMessage: (text: String, imageBase64: String?, attachmentLabel: String) -> Unit,
     onSpeakInGeminiVoice: (String) -> Unit,
+    onSetDictationActive: (Boolean) -> Unit = {},
     onClearChat: () -> Unit
 ) {
     val context = LocalContext.current
@@ -103,6 +107,7 @@ fun ChatScreen(
     var attachedImageB64 by remember { mutableStateOf<String?>(null) }
     var attachedLabel by remember { mutableStateOf("") }
     var isDictating by remember { mutableStateOf(false) }
+    var dictationStatus by remember { mutableStateOf("") }
     var showClearConfirm by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
@@ -135,12 +140,103 @@ fun ChatScreen(
         }
     }
 
-    val speechRecognizer = remember {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
+    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+
+    fun stopDictationCleanly(notifyParent: Boolean = true) {
+        if (isDictating || speechRecognizer != null) {
+            isDictating = false
+            dictationStatus = ""
+            try { speechRecognizer?.stopListening() } catch (_: Exception) {}
+            try { speechRecognizer?.cancel() } catch (_: Exception) {}
+            try { speechRecognizer?.destroy() } catch (_: Exception) {}
+            speechRecognizer = null
+            if (notifyParent) {
+                onSetDictationActive(false)
+            }
+        }
     }
+
+    fun startDictationWithPermission() {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            Toast.makeText(context, "Speech recognition service unavailable on this device", Toast.LENGTH_SHORT).show()
+            return
+        }
+        stopDictationCleanly(notifyParent = false)
+        onSetDictationActive(true)
+        isDictating = true
+        dictationStatus = "Listening... speak now (tap Mic again to stop)"
+
+        val sr = SpeechRecognizer.createSpeechRecognizer(context)
+        speechRecognizer = sr
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                isDictating = true
+                dictationStatus = "Mic ON — Listening..."
+            }
+            override fun onBeginningOfSpeech() {
+                dictationStatus = "Hearing voice..."
+            }
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {
+                dictationStatus = "Processing speech..."
+            }
+            override fun onError(error: Int) {
+                val errLabel = when (error) {
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required"
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Mic busy — tap Mic again"
+                    SpeechRecognizer.ERROR_NO_MATCH -> "No speech recognized — try again"
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech detected"
+                    SpeechRecognizer.ERROR_AUDIO -> "Audio capture error"
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network error for speech"
+                    else -> "Voice input stopped ($error)"
+                }
+                Toast.makeText(context, errLabel, Toast.LENGTH_SHORT).show()
+                stopDictationCleanly(notifyParent = true)
+            }
+            override fun onResults(results: Bundle?) {
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (spoken.isNotBlank()) {
+                    inputText = if (inputText.isBlank()) spoken else "$inputText $spoken"
+                }
+                stopDictationCleanly(notifyParent = true)
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_PARTIAL_RESULTS)?.firstOrNull().orEmpty()
+                if (partial.isNotBlank()) {
+                    dictationStatus = "Hearing: "$partial""
+                }
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+        }
+        try {
+            sr.startListening(intent)
+        } catch (e: Exception) {
+            Toast.makeText(context, "Unable to start mic: ${e.message}", Toast.LENGTH_SHORT).show()
+            stopDictationCleanly(notifyParent = true)
+        }
+    }
+
+    val dictationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startDictationWithPermission()
+        } else {
+            Toast.makeText(context, "Microphone permission is required for voice input", Toast.LENGTH_LONG).show()
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
-            try { speechRecognizer?.destroy() } catch (_: Exception) {}
+            stopDictationCleanly(notifyParent = true)
         }
     }
 
@@ -514,6 +610,35 @@ fun ChatScreen(
             }
         }
 
+        if (isDictating || dictationStatus.isNotBlank()) {
+            GlassCard(
+                shape = RoundedCornerShape(12.dp),
+                accentBorder = NeonPink,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "🎙️ ${dictationStatus.ifBlank { "Mic ON — Listening..." }}",
+                        color = NeonPink,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "TURN OFF",
+                        color = Color(0xFFEF4444),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.clickable { stopDictationCleanly(notifyParent = true) }
+                    )
+                }
+            }
+        }
+
         if (attachedLabel.isNotBlank()) {
             GlassCard(shape = RoundedCornerShape(12.dp), accentBorder = NeonCyan, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Row(
@@ -561,43 +686,25 @@ fun ChatScreen(
             ) {
                 IconButton(
                     onClick = {
-                        if (speechRecognizer == null) {
-                            Toast.makeText(context, "Speech dictation unavailable", Toast.LENGTH_SHORT).show()
-                            return@IconButton
-                        }
                         if (isDictating) {
-                            speechRecognizer.stopListening()
-                            isDictating = false
+                            stopDictationCleanly(notifyParent = true)
                         } else {
-                            speechRecognizer.setRecognitionListener(object : RecognitionListener {
-                                override fun onReadyForSpeech(params: Bundle?) { isDictating = true }
-                                override fun onBeginningOfSpeech() {}
-                                override fun onRmsChanged(rmsdB: Float) {}
-                                override fun onBufferReceived(buffer: ByteArray?) {}
-                                override fun onEndOfSpeech() { isDictating = false }
-                                override fun onError(error: Int) { isDictating = false }
-                                override fun onResults(results: Bundle?) {
-                                    isDictating = false
-                                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                                    if (spoken.isNotBlank()) {
-                                        inputText = if (inputText.isBlank()) spoken else "$inputText $spoken"
-                                    }
-                                }
-                                override fun onPartialResults(partialResults: Bundle?) {}
-                                override fun onEvent(eventType: Int, params: Bundle?) {}
-                            })
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                            val hasPerm = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasPerm) {
+                                startDictationWithPermission()
+                            } else {
+                                dictationPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
-                            speechRecognizer.startListening(intent)
                         }
                     },
                     modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         Icons.Rounded.Mic,
-                        contentDescription = "Dictate",
+                        contentDescription = if (isDictating) "Turn Mic Off" else "Turn Mic On",
                         tint = if (isDictating) NeonPink else TextPrimary
                     )
                 }

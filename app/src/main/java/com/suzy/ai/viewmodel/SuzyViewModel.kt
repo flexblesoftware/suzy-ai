@@ -1,7 +1,10 @@
 package com.suzy.ai.viewmodel
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -203,7 +206,18 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     @Volatile
     private var isRecordingVoiceprint: Boolean = false
     @Volatile
+    private var isChatDictating: Boolean = false
+    @Volatile
+    private var isUserManuallyMuted: Boolean = false
+    @Volatile
     private var isAppInForeground: Boolean = true
+
+    fun hasMicrophonePermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
     private var lastUiAmpUpdateMs: Long = 0L
 
     private val externalMicGuard = ExternalMicCoexistenceGuard(appContext, viewModelScope) { yielded, reason ->
@@ -214,8 +228,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 _uiState.update { it.copy(isWakeWordListening = false, statusText = reason) }
             }
         } else {
-            // ONLY resume wake-word mic when Suzy is in foreground (prevents blocking Gemini/Claude mic in background!)
-            if (isAppInForeground && settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled && !isRecordingVoiceprint && !isSessionActive()) {
+            // ONLY resume wake-word mic when Suzy is in foreground, permission is granted, and no other mic flow is active
+            if (isAppInForeground && hasMicrophonePermission() && settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled && !isRecordingVoiceprint && !isChatDictating && !isSessionActive()) {
                 CallAnnouncerService.startGuard(appContext)
                 refreshGuardAndPermissions()
                 _uiState.update {
@@ -265,8 +279,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
         AnnouncerStateBridge.onPhoneCallIncomingDuringLiveSession = { caller ->
             if (isSessionActive() && !_uiState.value.isMuted) {
-                toggleMute()
-                _uiState.update { it.copy(statusText = "Incoming phone call: $caller (Mic paused)") }
+                audioEngine.isMuted = true
+                _uiState.update { it.copy(isMuted = true, statusText = "Incoming phone call: $caller (Mic paused)") }
             }
             refreshGuardAndPermissions()
         }
@@ -823,14 +837,41 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
     fun prepareMicForVoiceprintRecording(recording: Boolean) {
         isRecordingVoiceprint = recording
-        externalMicGuard.isSuzyActivelyRecording = recording || isSessionActive()
+        externalMicGuard.isSuzyActivelyRecording = recording || isChatDictating || isSessionActive()
         if (recording) {
             CallAnnouncerService.stopGuard(appContext)
             _uiState.update { it.copy(isWakeWordListening = false) }
-        } else if (settings.value.backgroundGuardEnabled && !externalMicGuard.isYieldedToExternalApp) {
+        } else if (isAppInForeground && hasMicrophonePermission() && settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled && !isChatDictating && !externalMicGuard.isYieldedToExternalApp) {
             CallAnnouncerService.startGuard(appContext)
             refreshGuardAndPermissions()
         }
+    }
+
+    fun setChatDictationActive(active: Boolean) {
+        isChatDictating = active
+        externalMicGuard.isSuzyActivelyRecording = active || isRecordingVoiceprint || isSessionActive()
+        if (active) {
+            CallAnnouncerService.stopGuard(appContext)
+            audioEngine.requestAudioFocus()
+            audioEngine.playMicToggleSound(true)
+            _uiState.update { it.copy(isWakeWordListening = false) }
+        } else {
+            audioEngine.playMicToggleSound(false)
+            audioEngine.abandonAudioFocus()
+            if (isAppInForeground && hasMicrophonePermission() && settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled && !isRecordingVoiceprint && !isSessionActive() && !externalMicGuard.isYieldedToExternalApp) {
+                viewModelScope.launch {
+                    delay(250L)
+                    if (!isChatDictating && !isSessionActive() && isAppInForeground && hasMicrophonePermission()) {
+                        CallAnnouncerService.startGuard(appContext)
+                        refreshGuardAndPermissions()
+                    }
+                }
+            }
+        }
+    }
+
+    fun playMicSound(isMicOn: Boolean) {
+        audioEngine.playMicToggleSound(isMicOn)
     }
 
     fun yieldMicManuallyForExternalAi(seconds: Int = 30) {
@@ -840,7 +881,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     fun onAppMovedToBackground() {
         isAppInForeground = false
         externalMicGuard.isSuzyInForeground = false
-        if (settings.value.externalMicCoexistenceEnabled && !isSessionActive() && !isRecordingVoiceprint) {
+        if (settings.value.externalMicCoexistenceEnabled && !isSessionActive() && !isRecordingVoiceprint && !isChatDictating) {
             CallAnnouncerService.stopGuard(appContext)
             _uiState.update {
                 it.copy(
@@ -856,10 +897,13 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         isAppInForeground = true
         externalMicGuard.isSuzyInForeground = true
         externalMicGuard.clearYieldNow()
-        if (!isSessionActive() && !isRecordingVoiceprint) {
+        if (!isSessionActive() && !isRecordingVoiceprint && !isChatDictating) {
             _uiState.update { it.copy(isExternalMicYielded = false, externalMicReason = "") }
-            if (settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled) {
+            if (hasMicrophonePermission() && settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled) {
                 CallAnnouncerService.startGuard(appContext)
+            } else if (!hasMicrophonePermission()) {
+                CallAnnouncerService.stopGuard(appContext)
+                _uiState.update { it.copy(isWakeWordListening = false) }
             }
         }
     }
@@ -885,9 +929,10 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
     fun syncBackgroundGuard(enabled: Boolean) {
         externalMicGuard.enabled = settings.value.externalMicCoexistenceEnabled
-        val allowMic = enabled && settings.value.wakeWordEnabled &&
+        val hasMic = hasMicrophonePermission()
+        val allowMic = hasMic && enabled && settings.value.wakeWordEnabled &&
             (isAppInForeground || !settings.value.externalMicCoexistenceEnabled) &&
-            !externalMicGuard.isYieldedToExternalApp && !isRecordingVoiceprint && !isSessionActive()
+            !externalMicGuard.isYieldedToExternalApp && !isRecordingVoiceprint && !isChatDictating && !isSessionActive()
         if (allowMic) {
             CallAnnouncerService.startGuard(appContext)
         } else {
@@ -1073,6 +1118,17 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                             if (gen == sessionGeneration) {
                                 _uiState.update { cur ->
                                     if (cur.state == SuzyState.LISTENING) cur.copy(amplitude = amp) else cur
+                                }
+                            }
+                        },
+                        onError = { micErr ->
+                            if (gen == sessionGeneration) {
+                                _uiState.update {
+                                    it.copy(
+                                        isMuted = true,
+                                        statusText = "Mic Issue: $micErr",
+                                        amplitude = 0f
+                                    )
                                 }
                             }
                         }
@@ -1284,6 +1340,17 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             }
             return
         }
+
+        if (!hasMicrophonePermission()) {
+            _uiState.update {
+                it.copy(
+                    state = SuzyState.ERROR,
+                    statusText = "Microphone permission required — please allow RECORD_AUDIO"
+                )
+            }
+            return
+        }
+        isUserManuallyMuted = false
 
         val baseSettings = customSettings ?: settings.value
         val activeKey = baseSettings.apiKey.ifBlank { baseSettings.backupApiKey }
@@ -1542,11 +1609,24 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     }
 
     fun toggleMute() {
+        if (!hasMicrophonePermission()) {
+            _uiState.update { it.copy(statusText = "Grant Microphone permission first") }
+            return
+        }
         val next = !_uiState.value.isMuted
+        isUserManuallyMuted = next
         audioEngine.isMuted = next
+        // Play ascending sound when mic turns ON (!next), descending sound when mic turns OFF (next)
+        audioEngine.playMicToggleSound(!next)
         val activeName = settings.value.activePersonaName
-        val newStatus = if (next) "Microphone muted" else "$activeName is listening..."
-        _uiState.update { it.copy(isMuted = next, statusText = newStatus) }
+        val newStatus = if (next) "Mic OFF (Muted) — Tap Mic to Turn ON" else "$activeName is listening..."
+        _uiState.update {
+            it.copy(
+                isMuted = next,
+                amplitude = if (next) 0f else it.amplitude,
+                statusText = newStatus
+            )
+        }
         CallServiceBridge.updateNotification(appContext, activeName, newStatus, next)
     }
 
