@@ -15,6 +15,8 @@ if os.path.exists(manifest_path):
         '<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />',
         '<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />',
         '<uses-permission android:name="android.permission.CAMERA" />',
+        '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+        '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />',
         '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
         '<uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />',
         '<uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />',
@@ -52,8 +54,17 @@ if os.path.exists(manifest_path):
     if "ScreenVisionOverlayService" not in xml:
         xml = xml.replace('</application>', f'{vision_service_block}    </application>', 1)
 
+    screen_capture_block = '''
+        <service
+            android:name=".service.ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+'''
+    if "ScreenCaptureService" not in xml:
+        xml = xml.replace('</application>', f'{screen_capture_block}    </application>', 1)
+
     open(manifest_path, "w", encoding="utf-8").write(xml)
-    print("AndroidManifest.xml patched with Accessibility Service, ScreenVisionOverlayService & Permissions!")
+    print("AndroidManifest.xml patched with ScreenCaptureService (mediaProjection), Accessibility, Overlay & Permissions!")
 
 for stale in [
     "app/src/main/java/com/suzy/ai/data/SuzyPersonas.kt",

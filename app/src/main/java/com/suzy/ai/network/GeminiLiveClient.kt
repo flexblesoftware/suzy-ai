@@ -154,10 +154,11 @@ class GeminiLiveClient(
     }
 
     private fun sendSetupPayload(ws: WebSocket, settings: SuzySettings, modelName: String, useExtendedConfig: Boolean) {
-        val strictExecutionDirective = "\n\n[LIVE CALL TOOL & CONVERSATION PROTOCOL]:\n" +
+        val strictExecutionDirective = "\n\n[LIVE CALL VISION, CAMERA & TOOL PROTOCOL]:\n" +
+            "- LIVE VISUAL STREAMING: When the user shares their phone screen or turns on their live camera, you receive continuous real-time JPEG frames via realtimeInput.video (~1 FPS).\n" +
+            "- Look directly at the latest visual frame immediately when the user asks what is on screen or in front of the camera. Answer fast, accurately, and naturally — NEVER say 'I cannot see your screen' or 'send a screenshot' when frames are arriving.\n" +
             "- Use your real Android device tools whenever the user asks for device controls, multi-step macros (execute_jarvis_macro_chain), apps (control_app), screen vision (watch_screen), web search, or location.\n" +
-            "- Never pretend a tool succeeded without calling it. Confirm completed actions naturally in your own warm voice.\n" +
-            "- Keep voice replies natural, expressive, and conversational — short for casual talk, detailed only when genuinely needed."
+            "- Never pretend a tool succeeded without calling it. Keep voice replies crisp, warm, and conversational."
 
         val setupJson = JSONObject().apply {
             put("setup", JSONObject().apply {
@@ -500,10 +501,34 @@ class GeminiLiveClient(
         if (!setupCompleted || jpegBase64.isBlank()) return
         val msg = JSONObject().apply {
             put("realtimeInput", JSONObject().apply {
-                put("mediaChunks", JSONArray().put(JSONObject().apply {
+                put("video", JSONObject().apply {
                     put("mimeType", "image/jpeg")
                     put("data", jpegBase64)
+                })
+            })
+        }
+        ws.send(msg.toString())
+    }
+
+    fun sendImageWithPrompt(jpegBase64: String, prompt: String) {
+        val ws = webSocket ?: return
+        if (!setupCompleted || jpegBase64.isBlank()) return
+        val parts = JSONArray().apply {
+            put(JSONObject().apply {
+                put("inlineData", JSONObject().apply {
+                    put("mimeType", "image/jpeg")
+                    put("data", jpegBase64)
+                })
+            })
+            put(JSONObject().put("text", prompt))
+        }
+        val msg = JSONObject().apply {
+            put("clientContent", JSONObject().apply {
+                put("turns", JSONArray().put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", parts)
                 }))
+                put("turnComplete", true)
             })
         }
         ws.send(msg.toString())

@@ -1,6 +1,8 @@
 package com.suzy.ai
 
 import android.Manifest
+import android.content.Context
+import android.media.projection.MediaProjectionManager
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -101,6 +103,25 @@ class MainActivity : ComponentActivity() {
                     if (granted) {
                         PermissionHelper.requestIgnoreBatteryOptimizations(this@MainActivity)
                         vm.startSession()
+                    }
+                }
+
+                val screenCaptureLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) { res ->
+                    vm.onScreenSharePermissionResult(res.resultCode, res.data)
+                }
+
+                fun triggerRealScreenShareToggle() {
+                    if (uiState.isScreenVisionActive) {
+                        vm.stopRealScreenShare()
+                    } else {
+                        try {
+                            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                            screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+                        } catch (_: Exception) {
+                            vm.toggleScreenVision(true)
+                        }
                     }
                 }
 
@@ -236,7 +257,10 @@ class MainActivity : ComponentActivity() {
                         onAddRule = { k, tr, s, tg -> vm.addAutomationRule(k, tr, s, tg) },
                         onDeleteRule = { vm.deleteAutomationRule(it) },
                         onToggleRule = { vm.toggleAutomationRule(it) },
-                        onToggleScreenVision = { vm.toggleScreenVision() },
+                        onToggleScreenVision = { triggerRealScreenShareToggle() },
+                        onCameraActiveChanged = { vm.onCameraVisionActiveChanged(it) },
+                        onCameraFrameCaptured = { vm.onCameraFrameCaptured(it) },
+                        onAskAboutCameraNow = { vm.askAboutCameraFrameNow(it) },
                         onAnalyzeScreenNow = { vm.analyzeCurrentScreenNow(askInChat = true) },
                         onSaveParking = { vm.saveParkingSpot(it) },
                         onSaveMedical = { vm.saveMedicalId(it) },

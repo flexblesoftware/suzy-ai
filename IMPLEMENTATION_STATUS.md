@@ -1,13 +1,10 @@
-# Implementation Status — Suzy AI v14.1 (Zero-Loopback Echo Cancellation & Turn-Taking Fix)
+# Implementation Status — Suzy AI v15.0 (Real Gemini Live Screen Share + Live Camera Bottom Tab)
 
-- **Hardware DSP & Proper Voice Routing (`AudioEngine.kt`):**
-  - Enforces `AudioManager.MODE_IN_COMMUNICATION` BEFORE instantiating `AudioRecord` (`VOICE_COMMUNICATION`) and `AudioTrack` (`USAGE_VOICE_COMMUNICATION` / `CONTENT_TYPE_SPEECH`).
-  - Explicitly attaches and verifies `AcousticEchoCanceler` (AEC), `NoiseSuppressor` (NS), and `AutomaticGainControl` (AGC).
-  - Auto-detects wired/USB/Bluetooth headsets vs. earpiece vs. built-in speakerphone (`configureVoiceCommunicationRouting`).
-- **Playback-Aware Echo Gate & Drain Tracker (`AudioEngine.kt` + `EchoGuardHelper.kt`):**
-  - Tracks exact monotonic PCM buffer drain time (`playbackDrainEndTimeMs`) plus adaptive post-playback echo-tail cooldown (`620ms–850ms` on speakerphone, `220ms` on earpiece, `120ms` on headset) and UI chime suppression.
-  - Strictly gates mic uplink during speakerphone playback and echo decay so Suzy never hears her own audio output, while allowing full-duplex voice barge-in on headsets/earpiece and instant tap-on-orb/button interrupt on speakerphone.
-- **Reliable Turn-Taking & Defense-in-Depth (`SuzyViewModel.kt` + `GeminiLiveClient.kt`):**
-  - Sends `realtimeInput.audioStreamEnd = true` when gating mic at playback start so server-side VAD resets cleanly.
-  - Waits for `AudioTrack` buffer + echo tail to finish draining after `turnComplete` before transitioning back to `LISTENING` and reopening mic uplink.
-  - Tuned Gemini Live VAD (`START_SENSITIVITY_LOW`, `END_SENSITIVITY_HIGH`, `silenceDurationMs = 800`, `prefixPaddingMs = 200`) and added `EchoGuardHelper.isLikelySelfEchoTranscript` filtering.
+- **Fixed Gemini Live Video Protocol (`GeminiLiveClient.kt`):**
+  - Replaced deprecated `realtimeInput.mediaChunks` with official `realtimeInput.video` (`mimeType: "image/jpeg"`, `data: base64`) so Gemini Live actually sees streamed screen and camera frames alongside `realtimeInput.audio`.
+  - Added `sendImageWithPrompt()` for instant 1-tap visual Q&A (`ASK WHAT YOU SEE` / `SCAN SCREEN`).
+- **Real Full-Screen MediaProjection Capture (`ScreenCaptureService.kt` + `MainActivity.kt`):**
+  - Added official Android `MediaProjection` + `VirtualDisplay` + `ImageReader` Foreground Service (`foregroundServiceType="mediaProjection"`), streaming sharp 768px JPEG frames of the entire mobile screen at ~1 FPS directly to Gemini Live — plus instant frame push the moment you start speaking (`onUserSpeechStart`).
+- **Dedicated `CAMERA` Bottom Navigation Tab (`CameraLiveScreen.kt` + `HomeScreen.kt`):**
+  - Added `CAMERA` tab right in the floating bottom navigation bar (`ORB • CHAT • CAMERA • PERSONAS • MEMORY • HUB`).
+  - Built native `Camera2` + `TextureView` live viewfinder with Front/Back flip, Flash toggle, 1-FPS live streaming to Gemini Live, built-in Live Call controls, waveform, captions, and 1-tap `ASK WHAT YOU SEE`.

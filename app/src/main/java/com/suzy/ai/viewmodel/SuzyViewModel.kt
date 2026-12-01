@@ -50,6 +50,8 @@ import com.suzy.ai.service.AnnouncedEventRecord
 import com.suzy.ai.service.AnnouncerStateBridge
 import com.suzy.ai.service.CallAnnouncerService
 import com.suzy.ai.service.CallServiceBridge
+import com.suzy.ai.service.ScreenCaptureBridge
+import com.suzy.ai.service.ScreenCaptureService
 import com.suzy.ai.service.ScreenVisionBridge
 import com.suzy.ai.service.ScreenVisionOverlayService
 import com.suzy.ai.service.SuzyAccessibilityService
@@ -111,6 +113,8 @@ data class SuzyUiState(
     val pendingConfirmation: PendingConfirmationRequest? = null,
     val isAgentWorkflowActive: Boolean = false,
     val isScreenVisionActive: Boolean = false,
+    val isCameraVisionActive: Boolean = false,
+    val isRealMediaProjectionActive: Boolean = false,
     val latestScreenSummary: String = "",
     val pendingNavigationRoute: String? = null,
     val isExternalMicYielded: Boolean = false,
@@ -275,6 +279,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     @Volatile private var sentStreamEndForTurn: Boolean = false
     @Volatile private var lastAiSpokenOutput: String = ""
     @Volatile private var lastAiPlaybackFinishedAtMs: Long = 0L
+    @Volatile private var latestCameraFrameB64: String? = null
     @Volatile private var reconnectAttempts: Int = 0
     @Volatile private var lastAvgVoiceEnergy: Float = 0f
     @Volatile private var currentEmotionSignal = SuzyEmotionEngine.buildSignal(UserEmotion.NEUTRAL)
@@ -287,6 +292,23 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
     init {
         CallServiceBridge.onToggleMuteRequested = { toggleMute() }
+        ScreenCaptureBridge.onFreshScreenFrame = { jpegB64 ->
+            if (isSessionActive() && _uiState.value.isScreenVisionActive && !_uiState.value.isCameraVisionActive) {
+                liveClient?.sendImageFrame(jpegB64)
+            }
+        }
+        ScreenCaptureBridge.onScreenShareStoppedBySystem = {
+            liveScreenVisionJob?.cancel()
+            liveScreenVisionJob = null
+            ScreenVisionOverlayService.stopOverlay(appContext)
+            _uiState.update {
+                it.copy(
+                    isScreenVisionActive = false,
+                    isRealMediaProjectionActive = false,
+                    toolFeedback = "Screen Share stopped"
+                )
+            }
+        }
         CallServiceBridge.onStopCallRequested = { stopSession() }
 
         AnnouncerStateBridge.onAudioShieldStateChanged = { reason ->
@@ -406,47 +428,133 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         _uiState.update { it.copy(pendingNavigationRoute = null) }
     }
 
-    fun toggleScreenVision(enable: Boolean? = null) {
-        val target = enable ?: !_uiState.value.isScreenVisionActive
-        _uiState.update { it.copy(isScreenVisionActive = target) }
-        if (target) {
+    fun onScreenSharePermissionResult(resultCode: Int, data: android.content.Intent?) {
+        if (resultCode == android.app.Activity.RESULT_OK && data != null) {
+            ScreenCaptureService.startCapture(appContext, resultCode, data)
             ScreenVisionOverlayService.startOverlay(appContext)
-            val dump = SuzyAccessibilityService.dumpVisibleScreenContext()
             _uiState.update {
                 it.copy(
-                    latestScreenSummary = dump,
-                    toolFeedback = "Screen Vision ON • 4-Sided Neon Glow Active"
+                    isScreenVisionActive = true,
+                    isRealMediaProjectionActive = true,
+                    toolFeedback = if (isSessionActive()) "Live Screen Share ON • Gemini sees your screen!" else "Screen Share ON • Tap START CALL to talk live"
                 )
             }
             if (isSessionActive()) {
                 startLiveCallScreenVisionLoop()
             }
         } else {
-            liveScreenVisionJob?.cancel()
-            liveScreenVisionJob = null
-            ScreenVisionOverlayService.stopOverlay(appContext)
-            _uiState.update { it.copy(toolFeedback = "Screen Vision OFF") }
+            if (SuzyAccessibilityService.isConnected()) {
+                toggleScreenVision(true)
+            } else {
+                _uiState.update { it.copy(toolFeedback = "Screen Share permission cancelled") }
+            }
+        }
+    }
+
+    fun stopRealScreenShare() {
+        liveScreenVisionJob?.cancel()
+        liveScreenVisionJob = null
+        ScreenCaptureService.stopCapture(appContext)
+        ScreenVisionOverlayService.stopOverlay(appContext)
+        _uiState.update {
+            it.copy(
+                isScreenVisionActive = false,
+                isRealMediaProjectionActive = false,
+                toolFeedback = "Screen Vision OFF"
+            )
+        }
+    }
+
+    fun toggleScreenVision(enable: Boolean? = null) {
+        val target = enable ?: !_uiState.value.isScreenVisionActive
+        if (!target) {
+            stopRealScreenShare()
+            return
+        }
+        _uiState.update { it.copy(isScreenVisionActive = true) }
+        ScreenVisionOverlayService.startOverlay(appContext)
+        val dump = SuzyAccessibilityService.dumpVisibleScreenContext()
+        _uiState.update {
+            it.copy(
+                latestScreenSummary = dump,
+                toolFeedback = "Screen Vision ON • 4-Sided Neon Glow Active"
+            )
+        }
+        if (isSessionActive()) {
+            startLiveCallScreenVisionLoop()
+        }
+    }
+
+    fun onCameraVisionActiveChanged(active: Boolean) {
+        _uiState.update {
+            it.copy(
+                isCameraVisionActive = active,
+                toolFeedback = if (active) {
+                    if (isSessionActive()) "Live Camera ON • Streaming to ${settings.value.activePersonaName}" else "Camera ON • Tap START LIVE CALL"
+                } else {
+                    "Live Camera OFF"
+                }
+            )
+        }
+        if (!active) {
+            latestCameraFrameB64 = null
+        }
+    }
+
+    fun onCameraFrameCaptured(jpegBase64: String) {
+        latestCameraFrameB64 = jpegBase64
+        if (isSessionActive() && _uiState.value.isCameraVisionActive) {
+            liveClient?.sendImageFrame(jpegBase64)
+        }
+    }
+
+    fun askAboutCameraFrameNow(jpegBase64: String) {
+        latestCameraFrameB64 = jpegBase64
+        if (isSessionActive()) {
+            audioEngine.flushPlayback()
+            liveClient?.sendImageWithPrompt(
+                jpegBase64 = jpegBase64,
+                prompt = "Look carefully at what my live camera is showing right now and tell me clearly and naturally in Hinglish what you see!"
+            )
+        } else {
+            sendChatMessage(
+                text = "Mere camera mein jo dikh raha hai use dhyaan se dekho aur batao kya hai.",
+                imageBase64 = jpegBase64,
+                attachmentLabel = "Live Camera Frame"
+            )
+            _uiState.update { it.copy(pendingNavigationRoute = "tab_chat") }
         }
     }
 
     fun analyzeCurrentScreenNow(askInChat: Boolean = true) {
-        toggleScreenVision(true)
+        if (!_uiState.value.isScreenVisionActive) {
+            toggleScreenVision(true)
+        }
         viewModelScope.launch {
             val screenDump = SuzyAccessibilityService.dumpVisibleScreenContext()
-            val jpegB64 = SuzyAccessibilityService.captureScreenJpegBase64()
+            val jpegB64 = ScreenCaptureBridge.latestScreenJpegBase64
+                ?: SuzyAccessibilityService.captureScreenJpegBase64()
             _uiState.update { it.copy(latestScreenSummary = screenDump) }
             if (isSessionActive()) {
+                audioEngine.flushPlayback()
                 if (!jpegB64.isNullOrBlank()) {
-                    liveClient?.sendImageFrame(jpegB64)
+                    liveClient?.sendImageWithPrompt(
+                        jpegBase64 = jpegB64,
+                        prompt = "Look directly at my mobile screen right now and answer quickly & naturally in Hinglish about what is shown on the screen!"
+                    )
+                } else {
+                    liveClient?.sendReactionPrompt(
+                        "User ne abhi apni screen dekhne ko kaha hai. Screen par yeh elements dikh rahe hain:
+$screenDump
+Turant screen ko analyze karke clear aur fast jawab do!"
+                    )
                 }
-                liveClient?.sendReactionPrompt(
-                    "User ne abhi apni screen dekhne ko kaha hai. Screen par yeh elements dikh rahe hain:\n$screenDump\nTurant screen ko analyze karke clear aur helpful jawab do!"
-                )
             } else if (askInChat) {
                 sendChatMessage(
-                    text = "Analyze my current screen right now:\n$screenDump",
+                    text = "Meri mobile screen par abhi kya dikh raha hai? Dhyaan se dekhkar batao.
+$screenDump",
                     imageBase64 = jpegB64,
-                    attachmentLabel = if (jpegB64 != null) "Live Screen Capture + UI Tree" else "Live Screen UI Context"
+                    attachmentLabel = if (jpegB64 != null) "Live Screen Capture" else "Live Screen UI Context"
                 )
             }
         }
@@ -455,23 +563,22 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     private fun startLiveCallScreenVisionLoop() {
         liveScreenVisionJob?.cancel()
         liveScreenVisionJob = viewModelScope.launch {
-            var lastHash = 0
             while (isActive && _uiState.value.isScreenVisionActive && isSessionActive()) {
-                val dump = SuzyAccessibilityService.dumpVisibleScreenContext()
-                _uiState.update { it.copy(latestScreenSummary = dump) }
-                val jpegB64 = SuzyAccessibilityService.captureScreenJpegBase64()
-                if (!jpegB64.isNullOrBlank()) {
-                    liveClient?.sendImageFrame(jpegB64)
-                } else {
-                    val h = dump.hashCode()
-                    if (h != lastHash && dump.isNotBlank()) {
-                        lastHash = h
-                        liveClient?.sendReactionPrompt(
-                            "[LIVE SCREEN CONTEXT UPDATE — Do not reply until user asks, just keep this screen view in mind]:\n$dump"
-                        )
+                if (!_uiState.value.isCameraVisionActive) {
+                    val mpFrame = ScreenCaptureBridge.latestScreenJpegBase64
+                    if (ScreenCaptureBridge.isScreenSharing.value && !mpFrame.isNullOrBlank()) {
+                        val ageMs = SystemClock.elapsedRealtime() - ScreenCaptureBridge.lastFrameTimestampMs
+                        if (ageMs >= 1100L) {
+                            liveClient?.sendImageFrame(mpFrame)
+                        }
+                    } else {
+                        val jpegB64 = SuzyAccessibilityService.captureScreenJpegBase64()
+                        if (!jpegB64.isNullOrBlank()) {
+                            liveClient?.sendImageFrame(jpegB64)
+                        }
                     }
                 }
-                delay(2800L)
+                delay(1150L)
             }
         }
     }
@@ -1154,6 +1261,12 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                         onUserSpeechStart = { avgEnergy ->
                             if (gen != sessionGeneration) return@startRecording
                             lastAvgVoiceEnergy = avgEnergy
+                            val freshVisual = if (_uiState.value.isCameraVisionActive) latestCameraFrameB64
+                                else if (_uiState.value.isScreenVisionActive) ScreenCaptureBridge.latestScreenJpegBase64
+                                else null
+                            if (!freshVisual.isNullOrBlank()) {
+                                liveClient?.sendImageFrame(freshVisual)
+                            }
                             thinkingWatchdogJob?.cancel()
                             turnDrainJob?.cancel()
                             if (_uiState.value.state == SuzyState.SPEAKING && targetSettings.bargeInEnabled && !audioEngine.isUsingBuiltInSpeaker()) {
@@ -1860,6 +1973,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         try { sensorManager?.unregisterListener(this) } catch (_: Exception) {}
         CallServiceBridge.onToggleMuteRequested = null
         CallServiceBridge.onStopCallRequested = null
+        ScreenCaptureBridge.onFreshScreenFrame = null
+        ScreenCaptureBridge.onScreenShareStoppedBySystem = null
         AnnouncerStateBridge.onPhoneCallIncomingDuringLiveSession = null
         AnnouncerStateBridge.onPhoneCallOffhookSuspendLiveSession = null
         AnnouncerStateBridge.onAudioShieldStateChanged = null

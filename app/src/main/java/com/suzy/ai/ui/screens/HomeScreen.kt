@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Screenshot
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Favorite
@@ -196,6 +197,9 @@ fun HomeScreen(
     onToggleRule: (String) -> Unit = {},
     onToggleScreenVision: () -> Unit = {},
     onAnalyzeScreenNow: () -> Unit = {},
+    onCameraActiveChanged: (Boolean) -> Unit = {},
+    onCameraFrameCaptured: (String) -> Unit = {},
+    onAskAboutCameraNow: (String) -> Unit = {},
     onSaveParking: (String) -> Unit,
     onSaveMedical: (String) -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
@@ -228,7 +232,7 @@ fun HomeScreen(
 
     BackHandler {
         when {
-            selectedTab == 4 && activeHubModuleId != null -> activeHubModuleId = null
+            selectedTab == 5 && activeHubModuleId != null -> activeHubModuleId = null
             selectedTab != 0 -> selectedTab = 0
             else -> showExitConfirmDialog = true
         }
@@ -277,14 +281,15 @@ fun HomeScreen(
         when {
             route == "tab_orb" -> selectedTab = 0
             route == "tab_chat" -> selectedTab = 1
-            route == "tab_personas" -> selectedTab = 2
-            route == "tab_memory" -> selectedTab = 3
-            route == "tab_hub" -> { selectedTab = 4; activeHubModuleId = null }
+            route == "tab_camera" -> selectedTab = 2
+            route == "tab_personas" -> selectedTab = 3
+            route == "tab_memory" -> selectedTab = 4
+            route == "tab_hub" -> { selectedTab = 5; activeHubModuleId = null }
             route == "settings_hub" -> onOpenSettings(0)
             route == "settings_permissions" -> onOpenSettings(9)
             route == "settings_accessibility" -> onOpenSettings(10)
             route.startsWith("mod_") -> {
-                selectedTab = 4
+                selectedTab = 5
                 activeHubModuleId = route
             }
         }
@@ -294,6 +299,7 @@ fun HomeScreen(
     val tabs = listOf(
         NavTab("ORB", Icons.Rounded.GraphicEq),
         NavTab("CHAT", Icons.Rounded.ChatBubble),
+        NavTab("CAMERA", Icons.Rounded.Videocam),
         NavTab("PERSONAS", Icons.Rounded.Face),
         NavTab("MEMORY", Icons.Rounded.Psychology),
         NavTab("HUB", Icons.Rounded.Dashboard)
@@ -306,7 +312,7 @@ fun HomeScreen(
                 uiState.state == SuzyState.LISTENING ||
                 uiState.state == SuzyState.THINKING ||
                 uiState.state == SuzyState.SPEAKING
-            if (isCallLive && selectedTab != 0) {
+            if (isCallLive && selectedTab != 0 && selectedTab != 2) {
                 GlassCard(
                     shape = RoundedCornerShape(18.dp),
                     accentBorder = NeonPink,
@@ -373,7 +379,7 @@ fun HomeScreen(
                         onAnalyzeScreenNow = onAnalyzeScreenNow,
                         onToggleFlashlight = onToggleFlashlight,
                         onRunCommand = onRunOmniCommand,
-                        onOpenCommands = { selectedTab = 4; activeHubModuleId = "mod_automation" },
+                        onOpenCommands = { selectedTab = 5; activeHubModuleId = "mod_automation" },
                         onOpenSettings = { onOpenSettings(0) }
                     )
                     1 -> ChatScreen(
@@ -394,7 +400,19 @@ fun HomeScreen(
                         onSetDictationActive = onSetDictationActive,
                         onClearChat = onClearChat
                     )
-                    2 -> PersonasTab(
+                    2 -> CameraLiveScreen(
+                        uiState = uiState,
+                        settings = settings,
+                        onStartCall = onStartClick,
+                        onStopCall = onStopClick,
+                        onToggleMute = onToggleMute,
+                        onInterruptClick = onInterruptClick,
+                        onToggleScreenShare = onToggleScreenVision,
+                        onCameraActiveChanged = onCameraActiveChanged,
+                        onCameraFrameCaptured = onCameraFrameCaptured,
+                        onAskAboutCameraNow = onAskAboutCameraNow
+                    )
+                    3 -> PersonasTab(
                         settings = settings,
                         customPersonas = customPersonas,
                         onSelectPersona = {
@@ -408,7 +426,7 @@ fun HomeScreen(
                         onDeleteCustomPersona = onDeleteCustomPersona,
                         onSelectVoice = onSelectVoice
                     )
-                    3 -> MemoryTab(
+                    4 -> MemoryTab(
                         memories = memories,
                         isGuestMode = settings.guestModeActive,
                         onAddMemory = onAddMemory,
@@ -417,7 +435,7 @@ fun HomeScreen(
                         onDeleteMemory = onDeleteMemory,
                         onTogglePin = onTogglePinMemory
                     )
-                    4 -> HubAndModulesScreen(
+                    5 -> HubAndModulesScreen(
                         activeModuleId = activeHubModuleId,
                         onSelectModule = { activeHubModuleId = it },
                         uiState = uiState,
@@ -476,10 +494,10 @@ fun HomeScreen(
                                         shape = RoundedCornerShape(20.dp)
                                     )
                                     .clickable {
-                                        if (index == 4 && selectedTab == 4) activeHubModuleId = null
+                                        if (index == 5 && selectedTab == 5) activeHubModuleId = null
                                         selectedTab = index
                                     }
-                                    .padding(horizontal = if (active) 11.dp else 9.dp, vertical = 8.dp)
+                                    .padding(horizontal = if (active) 9.dp else 7.dp, vertical = 8.dp)
                             ) {
                                 Icon(
                                     imageVector = tab.icon,
@@ -522,6 +540,9 @@ private fun OrbTab(
     onInterruptClick: () -> Unit,
     onToggleScreenVision: () -> Unit = {},
     onAnalyzeScreenNow: () -> Unit = {},
+    onCameraActiveChanged: (Boolean) -> Unit = {},
+    onCameraFrameCaptured: (String) -> Unit = {},
+    onAskAboutCameraNow: (String) -> Unit = {},
     onToggleFlashlight: () -> Unit = {},
     onRunCommand: (String) -> Unit = {},
     onOpenCommands: () -> Unit = {},
@@ -778,7 +799,7 @@ private fun OrbTab(
                             Icon(Icons.Rounded.Visibility, contentDescription = "Watch Screen", tint = if (uiState.isScreenVisionActive) NeonCyan else NeonPink, modifier = Modifier.size(13.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (uiState.isScreenVisionActive) "VISION ON" else "WATCH SCREEN",
+                                text = if (uiState.isScreenVisionActive) "SCREEN LIVE" else "SHARE SCREEN",
                                 color = if (uiState.isScreenVisionActive) NeonCyan else TextPrimary,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold
