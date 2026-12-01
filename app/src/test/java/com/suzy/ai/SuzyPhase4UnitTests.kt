@@ -7,7 +7,10 @@ import com.suzy.ai.brain.SuzyPersonalityEngine
 import com.suzy.ai.brain.UserEmotion
 import com.suzy.ai.data.DataBackupManager
 import com.suzy.ai.data.SuzySettings
+import com.suzy.ai.security.BiometricAuthHelper
+import com.suzy.ai.security.BiometricAvailability
 import com.suzy.ai.tools.ToolRegistry
+import androidx.biometric.BiometricManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -158,5 +161,22 @@ class SuzyPhase4UnitTests {
         assertEquals("brightness 70% karo", steps[1])
         assertTrue(steps[2].startsWith("youtube_search_play:"))
         assertTrue(steps[2].endsWith("|true"))
+    }
+
+    @Test
+    fun testBiometricAvailabilityMappingAndDefaultSetting() {
+        assertFalse(SuzySettings().fingerprintLockEnabled)
+
+        val ready = BiometricAuthHelper.mapBiometricResult(BiometricManager.BIOMETRIC_SUCCESS)
+        assertEquals(BiometricAvailability.AVAILABLE, ready.availability)
+        assertTrue(ready.isReady)
+
+        val notEnrolled = BiometricAuthHelper.mapBiometricResult(BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED)
+        assertEquals(BiometricAvailability.NONE_ENROLLED, notEnrolled.availability)
+        assertFalse(notEnrolled.isReady)
+
+        val noHw = BiometricAuthHelper.mapBiometricResult(BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE)
+        assertEquals(BiometricAvailability.NO_HARDWARE, noHw.availability)
+        assertFalse(noHw.isReady)
     }
 }

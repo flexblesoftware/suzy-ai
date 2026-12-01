@@ -73,6 +73,7 @@ import com.suzy.ai.security.SecureKeyStore
 import com.suzy.ai.tools.ToolRegistry
 import com.suzy.ai.update.GitHubReleaseGate
 import kotlinx.coroutines.launch
+import com.suzy.ai.ui.components.BiometricLockControls
 import com.suzy.ai.ui.components.GlassBackground
 import com.suzy.ai.ui.components.GlassCard
 import com.suzy.ai.ui.theme.NeonCyan
@@ -98,6 +99,7 @@ fun SettingsScreen(
     onSave: (SuzySettings) -> Unit,
     onBack: () -> Unit,
     onRunCommand: (String) -> Unit = {},
+    onLockAppNow: () -> Unit = {},
     initialStudioSection: Int = 0
 ) {
     val context = LocalContext.current
@@ -127,6 +129,7 @@ fun SettingsScreen(
     var githubRepoName by remember(current) { mutableStateOf(current.githubRepoName) }
     var mandatoryUpdateGate by remember(current) { mutableStateOf(current.mandatoryUpdateGateEnabled) }
     var appLockEnabled by remember(current) { mutableStateOf(current.appLockEnabled) }
+    var fingerprintLockEnabled by remember(current) { mutableStateOf(current.fingerprintLockEnabled) }
     var lowEffectsMode by remember(current) { mutableStateOf(current.lowEffectsMode) }
     var webSearchEnabled by remember(current) { mutableStateOf(current.webSearchEnabled) }
     var webSearchProvider by remember(current) { mutableStateOf(current.webSearchProvider) }
@@ -211,6 +214,7 @@ fun SettingsScreen(
                 githubRepoName = githubRepoName,
                 mandatoryUpdateGateEnabled = mandatoryUpdateGate,
                 appLockEnabled = appLockEnabled,
+                fingerprintLockEnabled = fingerprintLockEnabled,
                 lowEffectsMode = lowEffectsMode,
                 webSearchEnabled = webSearchEnabled,
                 webSearchProvider = webSearchProvider,
@@ -286,7 +290,7 @@ fun SettingsScreen(
         StudioCategory(4, "10. ORB, Theme & HUD Customizer", "6 ORB Shaders, ORB Colors, 6 UI Skins & Low-Effects", Icons.Rounded.Palette, Color(0xFFF59E0B)),
         StudioCategory(5, "11. Wake-Word & Sensors Lab", "Custom Wake Phrase, Shake-to-Call & Flip-to-Mute", Icons.Rounded.Hearing, Color(0xFF34D399)),
         StudioCategory(6, "12. Call & Notification Alerts Studio", "Gemini Call Voice, Repeat Count, OTP & Lock Guard", Icons.Rounded.NotificationsActive, NeonCyan),
-        StudioCategory(7, "13. Owner Mode & Command Confirmations", "Command Confirmation Gate, PIN Lock, Media/Call Shields", Icons.Rounded.Security, Color(0xFFEF4444)),
+        StudioCategory(7, "13. Owner Mode & Command Confirmations", "Command Confirmation Gate, Fingerprint & PIN Lock, Media/Call Shields", Icons.Rounded.Security, Color(0xFFEF4444)),
         StudioCategory(8, "14. Smart Triggers & About", "Charger/Battery Rules, Thermal Alert, Version Info", Icons.Rounded.BugReport, NeonPurple),
         StudioCategory(9, "15. All-In-One Permission Manager", "Complete 15-Permission Auditor, DND, Write Settings & Fix-All", Icons.Rounded.Security, Color(0xFF34D399)),
         StudioCategory(10, "16. Accessibility & Hardware Test Deck", "Mobile Data, Hotspot, Wi-Fi, Lock Screen & Screenshot", Icons.Rounded.AutoAwesome, NeonCyan)
@@ -1088,15 +1092,19 @@ fun SettingsScreen(
                                 OutlinedTextField(value = ownerPassphrase, onValueChange = { ownerPassphrase = it }, label = { Text("Secret Voice Passphrase") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 OutlinedTextField(value = ownerPin, onValueChange = { ownerPin = it.take(6) }, label = { Text("Master Owner PIN") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 OutlinedTextField(value = stealthCodeword, onValueChange = { stealthCodeword = it }, label = { Text("Stealth Panic Codeword") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("App Privacy PIN Lock on Launch  [NEW]", color = Color(0xFF34D399), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                        Text("Require Master PIN whenever Suzy AI opens", color = TextSecondary, fontSize = 11.sp)
+                                BiometricLockControls(
+                                    appLockEnabled = appLockEnabled,
+                                    fingerprintLockEnabled = fingerprintLockEnabled,
+                                    ownerName = ownerName.ifBlank { current.ownerName },
+                                    onLockSettingsChanged = { appLock, fpLock ->
+                                        appLockEnabled = appLock
+                                        fingerprintLockEnabled = fpLock
+                                    },
+                                    onLockAppNow = {
+                                        commitAll()
+                                        onLockAppNow()
                                     }
-                                    Switch(checked = appLockEnabled, onCheckedChange = { appLockEnabled = it })
-                                }
+                                )
                                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text("Require Confirmation for App Uninstall / High-Risk Commands  [NEW]", color = NeonCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -1104,7 +1112,9 @@ fun SettingsScreen(
                                     }
                                     Switch(checked = requireCommandConfirmation, onCheckedChange = { requireCommandConfirmation = it })
                                 }
-                                Text("Strict Owner-Only Command Lock", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Strict Owner-Only Command Lock", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                         Text("Sensitive commands sirf Owner Passphrase/PIN se chalenge", color = TextSecondary, fontSize = 11.sp)
                                     }
                                     Switch(checked = ownerStrict, onCheckedChange = { ownerStrict = it })

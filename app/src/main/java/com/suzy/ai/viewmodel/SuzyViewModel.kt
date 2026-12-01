@@ -66,6 +66,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -264,6 +265,20 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     private val _uiState = MutableStateFlow(SuzyUiState())
     val uiState: StateFlow<SuzyUiState> = _uiState.asStateFlow()
 
+    private val _isLockGateReady = MutableStateFlow(false)
+    val isLockGateReady: StateFlow<Boolean> = _isLockGateReady.asStateFlow()
+
+    private val _isAppLocked = MutableStateFlow(false)
+    val isAppLocked: StateFlow<Boolean> = _isAppLocked.asStateFlow()
+
+    fun unlockApp() {
+        _isAppLocked.value = false
+    }
+
+    fun lockAppNow() {
+        _isAppLocked.value = true
+    }
+
     @Volatile
     private var sessionGeneration: Long = 0L
 
@@ -404,6 +419,12 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         registerHardwareSensors()
         refreshDeviceTelemetry()
         refreshGuardAndPermissions()
+
+        viewModelScope.launch {
+            val initialSettings = repo.settingsFlow.first()
+            _isAppLocked.value = initialSettings.appLockEnabled || initialSettings.fingerprintLockEnabled
+            _isLockGateReady.value = true
+        }
     }
 
     private fun registerHardwareSensors() {

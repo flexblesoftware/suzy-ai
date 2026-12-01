@@ -64,6 +64,7 @@ import com.suzy.ai.audio.VoiceVerificationResult
 import com.suzy.ai.audio.VoiceprintEngine
 import com.suzy.ai.data.SecurityAuditItem
 import com.suzy.ai.data.SuzySettings
+import com.suzy.ai.ui.components.BiometricLockControls
 import com.suzy.ai.ui.components.GlassCard
 import com.suzy.ai.ui.theme.NeonCyan
 import com.suzy.ai.ui.theme.NeonPink
@@ -534,6 +535,20 @@ fun OwnerVoiceIdScreen(
                 ) {
                     Text("SAVE OWNER CREDENTIALS", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                 }
+
+                BiometricLockControls(
+                    appLockEnabled = settings.appLockEnabled,
+                    fingerprintLockEnabled = settings.fingerprintLockEnabled,
+                    ownerName = settings.ownerName,
+                    onLockSettingsChanged = { appLock, fpLock ->
+                        onUpdateSettings(
+                            settings.copy(
+                                appLockEnabled = appLock,
+                                fingerprintLockEnabled = fpLock
+                            )
+                        )
+                    }
+                )
 
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
