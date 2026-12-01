@@ -4,24 +4,30 @@ import android.animation.ValueAnimator
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.util.DisplayMetrics
 import android.view.Gravity
+import android.view.RoundedCorner
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.LinearInterpolator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.min
 
 object ScreenVisionBridge {
     private val _isWatchingScreen = MutableStateFlow(false)
@@ -89,8 +95,67 @@ class ScreenVisionOverlayService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateOverlayLayoutForCurrentDisplay()
+    }
+
+    private fun getPhysicalScreenSize(wm: WindowManager): Pair<Int, Int> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.maximumWindowMetrics.bounds
+            bounds.width() to bounds.height()
+        } else {
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(dm)
+            dm.widthPixels to dm.heightPixels
+        }
+    }
+
+    private fun buildFullScreenLayoutParams(wm: WindowManager): WindowManager.LayoutParams {
+        val (fullW, fullH) = getPhysicalScreenSize(wm)
+        val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
+
+        val params = WindowManager.LayoutParams(
+            if (fullW > 0) fullW else WindowManager.LayoutParams.MATCH_PARENT,
+            if (fullH > 0) fullH else WindowManager.LayoutParams.MATCH_PARENT,
+            layoutType,
+            flags,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+        }
+
+        // Extend into display notch, punch-hole, status bar, and gesture navigation bar on ALL Android phones
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            params.fitInsetsTypes = 0
+            params.isFitInsetsIgnoringVisibility = true
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+
+        return params
+    }
+
     private fun showOverlayView() {
-        if (neonBorderView != null) return
+        if (neonBorderView != null) {
+            updateOverlayLayoutForCurrentDisplay()
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             return
         }
@@ -98,26 +163,20 @@ class ScreenVisionOverlayService : Service() {
             val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
             windowManager = wm
             val view = NeonEdgeGlowView(this)
-            val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            }
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
-                layoutType,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-            }
+            val params = buildFullScreenLayoutParams(wm)
             wm.addView(view, params)
             neonBorderView = view
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun updateOverlayLayoutForCurrentDisplay() {
+        val wm = windowManager ?: return
+        val view = neonBorderView ?: return
+        try {
+            wm.updateViewLayout(view, buildFullScreenLayoutParams(wm))
+            view.refreshCornerRadii()
+            view.invalidate()
         } catch (_: Exception) {
         }
     }
@@ -137,55 +196,45 @@ class ScreenVisionOverlayService : Service() {
     }
 
     private class NeonEdgeGlowView(context: Context) : View(context) {
-        private val wideAuraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+
+        private val layerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-        }
-        private val midGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-        }
-        private val coreRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-        }
-        private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.argb(215, 10, 14, 32)
-        }
-        private val badgeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            color = Color.argb(180, 34, 211, 238)
-            strokeWidth = 2f
-        }
-        private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(34, 211, 238)
-            textSize = 26f
-            isFakeBoldText = true
-            textAlign = Paint.Align.CENTER
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
         }
 
-        // Seamless vertical neon wave palette (repeats cleanly from top to bottom)
+        // Smooth top-to-bottom flowing liquid neon spectrum
         private val neonWaveColors = intArrayOf(
             Color.rgb(34, 211, 238),   // Neon Cyan
             Color.rgb(59, 130, 246),   // Electric Blue
             Color.rgb(168, 85, 247),   // Neon Purple
-            Color.rgb(236, 72, 153),   // Neon Pink
+            Color.rgb(236, 72, 153),   // Hot Pink
             Color.rgb(52, 211, 153),   // Emerald Neon
-            Color.rgb(34, 211, 238)    // Seamless wrap back to Cyan
+            Color.rgb(34, 211, 238)    // Seamless wrap
         )
 
-        private var cachedHeight = 0f
+        private var cachedW = 0f
+        private var cachedH = 0f
         private var verticalShader: LinearGradient? = null
         private val shaderMatrix = Matrix()
+        private val edgePath = Path()
+        private val screenRect = RectF()
+
+        // Hardware display corner radii [TL, TR, BR, BL] — auto-detected per device on Android 12+
+        private var cornerRadii = FloatArray(8)
+        private var hasHardwareCorners = false
+
         private var flowFraction = 0f
         private var pulseAlpha = 1.0f
 
         private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 2400L
+            duration = 2600L
             repeatCount = ValueAnimator.INFINITE
             interpolator = LinearInterpolator()
             addUpdateListener {
                 flowFraction = it.animatedValue as Float
                 val rad = flowFraction * 2.0 * Math.PI
-                pulseAlpha = (0.84f + 0.16f * Math.sin(rad).toFloat()).coerceIn(0.75f, 1.0f)
+                pulseAlpha = (0.88f + 0.12f * Math.sin(rad).toFloat()).coerceIn(0.80f, 1.0f)
                 invalidate()
             }
         }
@@ -193,6 +242,55 @@ class ScreenVisionOverlayService : Service() {
         init {
             setLayerType(LAYER_TYPE_HARDWARE, null)
             animator.start()
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            requestApplyInsets()
+            refreshCornerRadii()
+        }
+
+        override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+            applyHardwareCornersFromInsets(insets)
+            rebuildEdgePath(width.toFloat(), height.toFloat())
+            return super.onApplyWindowInsets(insets)
+        }
+
+        fun refreshCornerRadii() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                rootWindowInsets?.let { applyHardwareCornersFromInsets(it) }
+            }
+            rebuildEdgePath(width.toFloat(), height.toFloat())
+        }
+
+        private fun applyHardwareCornersFromInsets(insets: WindowInsets) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val tl = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat()
+                val tr = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat()
+                val br = insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.toFloat()
+                val bl = insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.toFloat()
+                if (tl != null && tr != null && br != null && bl != null) {
+                    cornerRadii = floatArrayOf(tl, tl, tr, tr, br, br, bl, bl)
+                    hasHardwareCorners = true
+                }
+            }
+        }
+
+        private fun rebuildEdgePath(w: Float, h: Float) {
+            if (w <= 0f || h <= 0f) return
+            if (!hasHardwareCorners) {
+                val density = resources.displayMetrics.density
+                val adaptiveR = (min(w, h) * 0.085f).coerceIn(18f * density, 38f * density)
+                cornerRadii = floatArrayOf(
+                    adaptiveR, adaptiveR,
+                    adaptiveR, adaptiveR,
+                    adaptiveR, adaptiveR,
+                    adaptiveR, adaptiveR
+                )
+            }
+            screenRect.set(0f, 0f, w, h)
+            edgePath.reset()
+            edgePath.addRoundRect(screenRect, cornerRadii, Path.Direction.CW)
         }
 
         fun stopAnim() {
@@ -206,15 +304,11 @@ class ScreenVisionOverlayService : Service() {
             if (w <= 0f || h <= 0f) return
 
             val density = resources.displayMetrics.density
-            val wideStroke = 20f * density
-            val midStroke = 8f * density
-            val coreStroke = 3.2f * density
-            val cornerRadius = 28f * density
+            val cycleSpan = h * 1.4f
 
-            // Rebuild vertical shader only when view height changes
-            val cycleSpan = h * 1.5f
-            if (verticalShader == null || cachedHeight != h) {
-                cachedHeight = h
+            if (verticalShader == null || cachedW != w || cachedH != h) {
+                cachedW = w
+                cachedH = h
                 verticalShader = LinearGradient(
                     0f, 0f,
                     0f, cycleSpan,
@@ -222,44 +316,32 @@ class ScreenVisionOverlayService : Service() {
                     null,
                     Shader.TileMode.REPEAT
                 )
+                rebuildEdgePath(w, h)
             }
 
-            // Translate gradient strictly DOWNWARDS (top -> bottom) with ZERO rotation
+            // Smooth vertical flow TOP -> BOTTOM (Zero rotation)
             val shiftY = flowFraction * cycleSpan
             shaderMatrix.reset()
             shaderMatrix.setTranslate(0f, shiftY)
             verticalShader?.setLocalMatrix(shaderMatrix)
+            layerPaint.shader = verticalShader
 
-            // 1. Soft outer neon aura along all 4 screen edges
-            wideAuraPaint.shader = verticalShader
-            wideAuraPaint.strokeWidth = wideStroke
-            wideAuraPaint.alpha = (58 * pulseAlpha).toInt()
-            val wideRect = RectF(wideStroke / 2f, wideStroke / 2f, w - wideStroke / 2f, h - wideStroke / 2f)
-            canvas.drawRoundRect(wideRect, cornerRadius, cornerRadius, wideAuraPaint)
+            // Clip to physical screen boundary so every stroke feathers cleanly INWARD from the exact bezel
+            val saveCount = canvas.save()
+            canvas.clipPath(edgePath)
 
-            // 2. Medium luminous neon glow along all 4 screen edges
-            midGlowPaint.shader = verticalShader
-            midGlowPaint.strokeWidth = midStroke
-            midGlowPaint.alpha = (135 * pulseAlpha).toInt()
-            val midRect = RectF(midStroke / 2f, midStroke / 2f, w - midStroke / 2f, h - midStroke / 2f)
-            canvas.drawRoundRect(midRect, cornerRadius, cornerRadius, midGlowPaint)
+            // 5 graduated concentric strokes create a rich, seamless full-screen neon bezel glow
+            // (Since the stroke is centered on the 0..w/0..h edge and clipped, visible inward width is stroke/2)
+            val strokeDp = floatArrayOf(34f, 22f, 13f, 7.5f, 4.2f)
+            val alphaValues = intArrayOf(36, 68, 118, 185, 250)
 
-            // 3. Sharp bright inner neon rim locked to all 4 screen edges
-            coreRimPaint.shader = verticalShader
-            coreRimPaint.strokeWidth = coreStroke
-            coreRimPaint.alpha = (250 * pulseAlpha).toInt()
-            val coreRect = RectF(coreStroke / 2f, coreStroke / 2f, w - coreStroke / 2f, h - coreStroke / 2f)
-            canvas.drawRoundRect(coreRect, cornerRadius, cornerRadius, coreRimPaint)
+            for (i in strokeDp.indices) {
+                layerPaint.strokeWidth = strokeDp[i] * density
+                layerPaint.alpha = (alphaValues[i] * pulseAlpha).toInt().coerceIn(0, 255)
+                canvas.drawPath(edgePath, layerPaint)
+            }
 
-            // Compact top-center indicator pill
-            val pillW = 196f * density
-            val pillH = 22f * density
-            val topY = 34f * density
-            val pillRect = RectF((w - pillW) / 2f, topY, (w + pillW) / 2f, topY + pillH)
-            canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, badgeBgPaint)
-            canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, badgeStrokePaint)
-            badgeTextPaint.textSize = 10f * density
-            canvas.drawText("SUZY VISION • WATCHING SCREEN", w / 2f, topY + pillH * 0.68f, badgeTextPaint)
+            canvas.restoreToCount(saveCount)
         }
     }
 }

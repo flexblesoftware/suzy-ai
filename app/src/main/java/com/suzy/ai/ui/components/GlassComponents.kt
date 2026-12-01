@@ -1,5 +1,7 @@
 package com.suzy.ai.ui.components
 
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -25,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.suzy.ai.data.SuzyCatalog
 import com.suzy.ai.service.ScreenVisionBridge
@@ -43,9 +46,11 @@ fun GlassBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val context = LocalContext.current
     val skin = SuzyCatalog.uiThemeSkins.firstOrNull { it.id == ActiveUiStyleHolder.skinId }
         ?: SuzyCatalog.uiThemeSkins.first()
     val isWatchingScreen by ScreenVisionBridge.isWatchingScreen.collectAsState()
+    val hasSystemOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
 
     Box(
         modifier = modifier
@@ -73,7 +78,8 @@ fun GlassBackground(
             }
         }
         content()
-        if (isWatchingScreen) {
+        // Only draw in-app fallback border when system-wide overlay permission is NOT granted (prevents double borders!)
+        if (isWatchingScreen && !hasSystemOverlay) {
             ScreenVisionNeonBorder()
         }
     }
@@ -86,13 +92,13 @@ fun ScreenVisionNeonBorder() {
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(2400, easing = LinearEasing),
+            animation = tween(2600, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "neon_top_to_bottom_flow"
     )
     val glowPulse by transition.animateFloat(
-        initialValue = 0.82f,
+        initialValue = 0.86f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
             animation = tween(1200, easing = LinearEasing),
@@ -113,13 +119,7 @@ fun ScreenVisionNeonBorder() {
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        val wideStroke = 18.dp.toPx()
-        val midStroke = 7.dp.toPx()
-        val innerStroke = 3.dp.toPx()
-        val radius = CornerRadius(26.dp.toPx(), 26.dp.toPx())
-
-        // Vertical gradient translating smoothly from TOP to BOTTOM along all 4 edges (zero rotation!)
-        val cycleSpan = h * 1.5f
+        val cycleSpan = h * 1.4f
         val offsetY = flowProgress * cycleSpan
         val verticalFlowBrush = Brush.verticalGradient(
             colors = neonWaveColors,
@@ -128,33 +128,18 @@ fun ScreenVisionNeonBorder() {
             tileMode = TileMode.Repeated
         )
 
-        // 1. Soft outer neon aura
-        drawRoundRect(
-            brush = verticalFlowBrush,
-            topLeft = Offset(wideStroke / 2f, wideStroke / 2f),
-            size = Size(w - wideStroke, h - wideStroke),
-            cornerRadius = radius,
-            alpha = 0.24f * glowPulse,
-            style = Stroke(width = wideStroke)
-        )
-        // 2. Medium luminous edge glow
-        drawRoundRect(
-            brush = verticalFlowBrush,
-            topLeft = Offset(midStroke / 2f, midStroke / 2f),
-            size = Size(w - midStroke, h - midStroke),
-            cornerRadius = radius,
-            alpha = 0.52f * glowPulse,
-            style = Stroke(width = midStroke)
-        )
-        // 3. Crisp neon border locked cleanly to all 4 screen edges
-        drawRoundRect(
-            brush = verticalFlowBrush,
-            topLeft = Offset(innerStroke / 2f, innerStroke / 2f),
-            size = Size(w - innerStroke, h - innerStroke),
-            cornerRadius = radius,
-            alpha = 0.96f * glowPulse,
-            style = Stroke(width = innerStroke)
-        )
+        val radius = CornerRadius(24.dp.toPx(), 24.dp.toPx())
+        val strokes = listOf(16.dp.toPx() to 0.22f, 8.dp.toPx() to 0.48f, 3.dp.toPx() to 0.95f)
+        for ((strokePx, baseAlpha) in strokes) {
+            drawRoundRect(
+                brush = verticalFlowBrush,
+                topLeft = Offset(strokePx / 2f, strokePx / 2f),
+                size = Size(w - strokePx, h - strokePx),
+                cornerRadius = radius,
+                alpha = baseAlpha * glowPulse,
+                style = Stroke(width = strokePx)
+            )
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -e
-echo "[1/5] Removing unused/filler screens & deprecated files..."
+echo "[1/5] Cleaning deprecated & unused files..."
 rm -f app/src/main/java/com/suzy/ai/network/GeminiChatClient.kt
 rm -f app/src/main/java/com/suzy/ai/ui/screens/DiceAndCoinScreen.kt \
       app/src/main/java/com/suzy/ai/ui/screens/QuickTemplatesScreen.kt \
@@ -20,9 +20,9 @@ rm -f app/src/main/java/com/suzy/ai/ui/screens/DiceAndCoinScreen.kt \
       app/src/main/java/com/suzy/ai/ui/screens/FocusTimerScreen.kt
 echo "[2/5] Patching AndroidManifest.xml..."
 python3 patch_manifest_and_push.py
-echo "[3/5] Staging Suzy AI v13.3 Ultra Clean Core..."
+echo "[3/5] Staging Suzy AI v13.4 True Full-Screen Edge-to-Edge 4-Side Neon Fix..."
 git add -A
-git commit -m "Suzy AI v13.3: Remove all unused filler screens & fix clean Hub build" || true
+git commit -m "Suzy AI v13.4: True Full-Screen Edge-to-Edge 4-Side Neon Glow (Cutout + Hardware Corner Radius + No Double Border)" || true
 echo "[4/5] Pushing to GitHub..."
 git push
 echo "[5/5] Watching GitHub Actions Cloud Build..."

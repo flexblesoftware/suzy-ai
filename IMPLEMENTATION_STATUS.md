@@ -1,5 +1,10 @@
-# Implementation Status — Suzy AI v13.1 (Top-to-Bottom Flowing 4-Edge Neon Vision Fix)
+# Implementation Status — Suzy AI v13.4 (True Full-Screen Edge-to-Edge 4-Side Neon Fix)
 
-- **Fixed Screen Vision Neon Border Rotation (`ScreenVisionOverlayService.kt` + `GlassComponents.kt`):**
-  - Removed canvas/shader rotation (`rotate()` / `setRotate()`) so the neon border stays 100% fixed and aligned along all 4 edges of the screen (top, bottom, left, right).
-  - Implemented a multi-layered vertical `LinearGradient` (`TileMode.REPEAT`) that flows smoothly **from top to bottom** down all 4 edges with soft outer aura, medium glow, and crisp inner neon rim.
+- **True Edge-to-Edge Overlay Window (`ScreenVisionOverlayService.kt`):**
+  - Uses `WindowManager.maximumWindowMetrics.bounds` (API 30+) / `Display.getRealMetrics()` (older Android), `fitInsetsTypes = 0`, `isFitInsetsIgnoringVisibility = true`, and `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` so the neon border covers the full physical display including status bar, notch/Dynamic Island, and gesture bar on every Android phone.
+  - Dynamically reads per-corner hardware display radii (`WindowInsets.getRoundedCorner` on Android 12+) with adaptive fallback for older devices.
+  - Replaced floating pill and inset grey band with 5-layer clipped inward-feathering neon bezel glow flowing smoothly top-to-bottom.
+- **No Double Border (`GlassComponents.kt`):**
+  - Disables the in-app fallback neon border whenever the system overlay is active (`Settings.canDrawOverlays(context)`).
+- **Compile Fix (`ChatScreen.kt`):**
+  - Permanently fixed `SpeechRecognizer.RESULTS_RECOGNITION` and string interpolation quotes.
