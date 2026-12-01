@@ -765,11 +765,13 @@ class AudioEngine(
                             continue
                         }
 
-                        // Echo gate is OPEN (Suzy is listening cleanly)
+                        // Echo gate is OPEN: stream clean PCM continuously to Gemini Live!
+                        // Never cut off the uplink mid-sentence or send premature audioStreamEnd.
                         bargeInStreak = 0
                         onAmplitude(normAmp)
+                        onAudioChunk(processed)
 
-                        val speechThreshold = max(0.020f, ambientNoiseFloor * 2.05f).coerceIn(0.020f, 0.15f)
+                        val speechThreshold = max(0.015f, ambientNoiseFloor * 1.85f).coerceIn(0.015f, 0.10f)
 
                         if (normAmp >= speechThreshold) {
                             voicedFramesStreak++
@@ -778,61 +780,30 @@ class AudioEngine(
                             utteranceEnergySum += normAmp
                             utteranceEnergyCount++
 
-                            if (!isUplinkOpenForUtterance) {
-                                preRollBuffer.addLast(processed)
-                                while (preRollBuffer.size > PRE_ROLL_FRAME_COUNT) preRollBuffer.removeFirst()
-
-                                if (voicedFramesStreak >= 2 || normAmp >= speechThreshold * 1.60f) {
-                                    isUplinkOpenForUtterance = true
-                                    isUserSpeakingNow = true
-                                    notifyVoiceActivity(true)
-                                    val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else normAmp
-                                    onUserSpeechStart(avg)
-                                    while (preRollBuffer.isNotEmpty()) {
-                                        onAudioChunk(preRollBuffer.removeFirst())
-                                    }
-                                }
-                            } else {
-                                if (!isUserSpeakingNow) {
-                                    isUserSpeakingNow = true
-                                    notifyVoiceActivity(true)
-                                    val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else normAmp
-                                    onUserSpeechStart(avg)
-                                }
-                                onAudioChunk(processed)
+                            if (!isUserSpeakingNow && (voicedFramesStreak >= 2 || normAmp >= speechThreshold * 1.50f)) {
+                                isUplinkOpenForUtterance = true
+                                isUserSpeakingNow = true
+                                notifyVoiceActivity(true)
+                                val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else normAmp
+                                onUserSpeechStart(avg)
                             }
                         } else {
                             voicedFramesStreak = 0
                             if (!isUplinkOpenForUtterance) {
-                                // Quiet room: adapt noise floor slowly and keep rolling 400ms pre-roll ONLY
-                                ambientNoiseFloor = (ambientNoiseFloor * 0.96f + normAmp * 0.04f).coerceIn(0.005f, 0.060f)
-                                preRollBuffer.addLast(processed)
-                                while (preRollBuffer.size > PRE_ROLL_FRAME_COUNT) preRollBuffer.removeFirst()
+                                ambientNoiseFloor = (ambientNoiseFloor * 0.96f + normAmp * 0.04f).coerceIn(0.004f, 0.045f)
                             } else {
-                                // User paused or finished speaking: stream clean quiet tail
                                 silentFramesSinceVoice++
-                                onAudioChunk(processed)
-
-                                // At ~680ms (17 frames), notify UI "Thinking..."
-                                if (!pauseCallbackFiredForUtterance && silentFramesSinceVoice >= 17) {
+                                // Only mark UI "Thinking..." after a full ~2.2s (55 frames) real pause following genuine speech
+                                if (!pauseCallbackFiredForUtterance && silentFramesSinceVoice >= 55) {
                                     pauseCallbackFiredForUtterance = true
+                                    isUplinkOpenForUtterance = false
                                     isUserSpeakingNow = false
+                                    silentFramesSinceVoice = 0
                                     notifyVoiceActivity(false)
                                     val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else 0f
                                     utteranceEnergySum = 0f
                                     utteranceEnergyCount = 0
                                     onUserSpeechPause(avg)
-                                }
-
-                                // At ~1000ms (25 frames), close uplink cleanly and send ONE audioStreamEnd
-                                if (silentFramesSinceVoice >= 25) {
-                                    isUplinkOpenForUtterance = false
-                                    isUserSpeakingNow = false
-                                    silentFramesSinceVoice = 0
-                                    pauseCallbackFiredForUtterance = false
-                                    preRollBuffer.clear()
-                                    notifyVoiceActivity(false)
-                                    onUserSpeechTurnEnded()
                                 }
                             }
                         }

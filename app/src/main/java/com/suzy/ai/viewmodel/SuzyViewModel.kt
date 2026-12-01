@@ -1412,7 +1412,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                                 }
                                 thinkingWatchdogJob?.cancel()
                                 thinkingWatchdogJob = viewModelScope.launch {
-                                    delay(8000L)
+                                    delay(6000L)
                                     if (gen == sessionGeneration && _uiState.value.state == SuzyState.THINKING) {
                                         _uiState.update {
                                             it.copy(state = SuzyState.LISTENING, statusText = "$activeName is listening...", amplitude = 0.04f)
@@ -1422,11 +1422,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                             }
                         },
                         onUserSpeechTurnEnded = {
-                            if (gen != sessionGeneration) return@startRecording
-                            // Send audioStreamEnd ONCE only if Gemini has NOT already started speaking!
-                            if (!receivedAudioInCurrentTurn && _uiState.value.state != SuzyState.SPEAKING) {
-                                liveClient?.sendAudioStreamEnd()
-                            }
+                            // Continuous PCM streaming lets Gemini Live Server VAD detect end-of-turn cleanly without cutting long speech!
                         },
                         onUserVoiceActivityChanged = { active ->
                             if (gen == sessionGeneration) {
@@ -1482,7 +1478,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 // ZERO-REPEAT GATE: Drop phantom unprompted 2nd-turn audio arriving right after previous AI turn,
                 // while NEVER dropping a genuine reply after user speech or first-turn conversation!
                 if (!awaitingAiReplyForTurn) {
-                    if (msSinceLastAiEnd < 2400L) {
+                    if (msSinceLastAiEnd < 1100L) {
                         return@GeminiLiveClient
                     }
                     awaitingAiReplyForTurn = true
@@ -1518,7 +1514,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 if (gen != sessionGeneration) return@GeminiLiveClient
                 if (suppressedDuplicateTurnActive) return@GeminiLiveClient
                 val msSinceLastAiEnd = if (lastAiPlaybackFinishedAtMs > 0L) (SystemClock.elapsedRealtime() - lastAiPlaybackFinishedAtMs) else Long.MAX_VALUE
-                if (!awaitingAiReplyForTurn && msSinceLastAiEnd < 2400L) return@GeminiLiveClient
+                if (!awaitingAiReplyForTurn && msSinceLastAiEnd < 1100L) return@GeminiLiveClient
                 val nextCaption = (_uiState.value.liveCaption + text).takeLast(320)
                 val msSincePrev = SystemClock.elapsedRealtime() - lastAiPlaybackFinishedAtMs
                 // If Gemini 2.5 Native Audio glitches and starts repeating the exact same sentence a 2nd time,
