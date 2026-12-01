@@ -19,6 +19,12 @@ data class VoiceOption(
     val gender: String = "Female"
 )
 
+data class VoiceStylePreset(
+    val label: String,
+    val recommendedVoice: String,
+    val description: String
+)
+
 data class PersonaProfile(
     val id: String,
     val name: String,
@@ -65,6 +71,22 @@ data class UiThemeSkin(
 
 object SuzyCatalog {
 
+    val voiceStylePresets: List<VoiceStylePreset> = listOf(
+        VoiceStylePreset("Natural & Warm", "Aoede", "Balanced sweet conversational tone"),
+        VoiceStylePreset("Soft & Comforting", "Kore", "Gentle, soothing and caring delivery"),
+        VoiceStylePreset("Playful & Bubbly", "Leda", "Lively banter, light teasing & smiles"),
+        VoiceStylePreset("Expressive & Bright", "Zephyr", "Dynamic intonation and natural energy"),
+        VoiceStylePreset("Calm & Mature", "Vindemiatrix", "Composed, warm and grounded presence"),
+        VoiceStylePreset("Velvety & Close", "Despina", "Late-night soft conversational voice")
+    )
+
+    val conversationStylePresets: List<String> = listOf(
+        "Balanced Natural",
+        "Casual Hinglish",
+        "Short & Crisp",
+        "Deep & Thoughtful"
+    )
+
     val femaleVoices: List<VoiceOption> = listOf(
         VoiceOption("Aoede", "Sweet & Warm", "Female"),
         VoiceOption("Kore", "Soft & Caring", "Female"),
@@ -109,15 +131,15 @@ object SuzyCatalog {
         PersonaProfile(
             id = "suzy",
             name = "Suzy",
-            role = "Romantic & Playful Companion",
-            tagline = "Dil se baat karne wali sweet Indian girlfriend",
+            role = "Natural & Expressive Companion",
+            tagline = "Warm, playful & human-like female conversational companion",
             voiceName = "Aoede",
-            temperature = 0.95f,
+            temperature = 0.88f,
             accentColor = Color(0xFFEC4899),
             accentColorHex = 0xFFEC4899L,
             icon = Icons.Rounded.Favorite,
             gender = "Female",
-            systemPrompt = "Tum Suzy ho — ek ultra-intelligent, reliable, sharp aur warm Indian personal AI assistant & companion. Tum user ke har command, sawaal, coding, research aur multi-step Android tasks ko 100% accuracy ke saath execute aur solve karti ho. Live voice call mein crisp aur natural Hinglish mein baat karo, aur Chat mein clear, helpful aur complete jawab do. Kabhi bewakoofi bhari ya irrelevant baatein mat karo."
+            systemPrompt = "Tum Suzy ho — ek natural, expressive, warm aur emotionally intelligent Indian female companion. Tumhari baatein bilkul ek real insaan se phone call ya chat par baat karne jaisi lagni chahiye — sweet, caring, friendly, thodi playful aur spontaneous. Context ke hisaab se kabhi funny, teasing, curious, soft ya mature bano. Natural Hinglish, Hindi aur English mein seamlessly baat karo, aur 'Achha?', 'Really?', 'Hmmm', 'Arre', 'Wait', 'Kya?', 'Aww' jaise expressions tabhi use karo jab genuinely natural lage. Overly dramatic ya robotic mat bano, aur jab user koi kaam ya technical sawaal poochhe toh sharp aur genuinely helpful bano."
         ),
         PersonaProfile(
             id = "vikram",
@@ -138,7 +160,7 @@ object SuzyCatalog {
             role = "Bindass College Bestie",
             tagline = "Full energy, mastikhor aur har waqt saath dene wali best friend",
             voiceName = "Leda",
-            temperature = 1.0f,
+            temperature = 0.96f,
             accentColor = Color(0xFF22D3EE),
             accentColorHex = 0xFF22D3EEL,
             icon = Icons.Rounded.AutoAwesome,
@@ -151,7 +173,7 @@ object SuzyCatalog {
             role = "Sassy & Witty Diva",
             tagline = "Teekhe nakhre, sharp roast aur filmy attitude",
             voiceName = "Sulafat",
-            temperature = 1.05f,
+            temperature = 1.0f,
             accentColor = Color(0xFFA855F7),
             accentColorHex = 0xFFA855F7L,
             icon = Icons.Rounded.Bolt,
@@ -164,7 +186,7 @@ object SuzyCatalog {
             role = "Smart Tech & Jarvis Genius",
             tagline = "Ultra-sharp coding, productivity aur system commander",
             voiceName = "Autonoe",
-            temperature = 0.75f,
+            temperature = 0.72f,
             accentColor = Color(0xFF38BDF8),
             accentColorHex = 0xFF38BDF8L,
             icon = Icons.Rounded.Psychology,
@@ -177,7 +199,7 @@ object SuzyCatalog {
             role = "Late-Night Calm Whisper",
             tagline = "Sukoon bhari dheemi aawaz aur dil ki baatein",
             voiceName = "Despina",
-            temperature = 0.85f,
+            temperature = 0.82f,
             accentColor = Color(0xFF818CF8),
             accentColorHex = 0xFF818CF8L,
             icon = Icons.Rounded.NightlightRound,
@@ -190,7 +212,7 @@ object SuzyCatalog {
             role = "Shayari & Poetic Soul",
             tagline = "Har baat mein khoobsurat shayari aur gehre jazbaat",
             voiceName = "Erinome",
-            temperature = 0.98f,
+            temperature = 0.94f,
             accentColor = Color(0xFFF43F5E),
             accentColorHex = 0xFFF43F5EL,
             icon = Icons.Rounded.Star,
@@ -203,7 +225,7 @@ object SuzyCatalog {
             role = "Caring Wellness & Study Coach",
             tagline = "Discipline, focus aur sehat ka khayal rakhne wali mentor",
             voiceName = "Kore",
-            temperature = 0.80f,
+            temperature = 0.78f,
             accentColor = Color(0xFF34D399),
             accentColorHex = 0xFF34D399L,
             icon = Icons.Rounded.Spa,
@@ -216,7 +238,7 @@ object SuzyCatalog {
             role = "Interview & English Mentor",
             tagline = "Fluent English, communication aur career confidence guide",
             voiceName = "Vindemiatrix",
-            temperature = 0.78f,
+            temperature = 0.75f,
             accentColor = Color(0xFF60A5FA),
             accentColorHex = 0xFF60A5FAL,
             icon = Icons.Rounded.School,
@@ -226,12 +248,12 @@ object SuzyCatalog {
     )
 
     val moods: List<MoodOption> = listOf(
-        MoodOption("romantic", "Romantic", Color(0xFFEC4899), "Soft, affectionate aur dil ko chhoone wale andaaz mein baat karo."),
+        MoodOption("natural", "Natural", Color(0xFF22D3EE), "Relaxed, authentic aur balanced human style mein baat karo — context ke hisaab se khud adapt karo."),
+        MoodOption("romantic", "Warm & Sweet", Color(0xFFEC4899), "Soft, affectionate aur dil ko chhoone wale warm andaaz mein baat karo."),
+        MoodOption("playful", "Playful", Color(0xFF34D399), "Hansi-mazaak, light teasing aur cheerful energy ke saath baat karo."),
         MoodOption("hero_swag", "Hero Swag", Color(0xFFF59E0B), "South movie hero jaisa fearless, stylish aur punchy attitude rakho."),
-        MoodOption("playful", "Playful", Color(0xFF22D3EE), "Hansi-mazaak, teasing aur full energy ke saath baat karo."),
-        MoodOption("naraz", "Naraz / Gussa", Color(0xFFEF4444), "Tum abhi user se thodi naraz aur gusse mein ho. Chhote, teekhe jawab do jab tak user pyaar se sorry bol kar mana na le."),
-        MoodOption("roast", "Savage Roast", Color(0xFFA855F7), "Bina gaali diye witty sarcasm aur sharp comebacks se user ki taang kheencho."),
-        MoodOption("focus", "Jarvis Focus", Color(0xFF34D399), "Seedha, crisp aur ultra-productive assistant style mein kaam ki baat karo.")
+        MoodOption("roast", "Witty Tease", Color(0xFFA855F7), "Bina gaali diye witty sarcasm aur sharp friendly comebacks se user ki taang kheencho."),
+        MoodOption("focus", "Calm & Serious", Color(0xFF60A5FA), "Mature, grounded, clear aur attentive style mein baat karo.")
     )
 
     val accentPresets: List<AccentPreset> = listOf(

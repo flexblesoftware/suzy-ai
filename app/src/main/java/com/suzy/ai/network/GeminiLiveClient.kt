@@ -23,6 +23,7 @@ class GeminiLiveClient(
     private val onInterrupted: () -> Unit,
     private val onTurnComplete: () -> Unit,
     private val onError: (String) -> Unit,
+    private val onNetworkDrop: (String) -> Unit = {},
     private val onClosed: () -> Unit
 ) {
     private val client = OkHttpClient.Builder()
@@ -109,6 +110,8 @@ class GeminiLiveClient(
                     val detail = reason.ifBlank { "Server closed with code $code" }
                     if (code == 1007 || code == 1008 || detail.contains("not found", true) || detail.contains("invalid", true) || detail.contains("not supported", true)) {
                         tryNextFallbackOrError("Gemini ($code): $detail")
+                    } else if (setupCompleted && (code == 1001 || code == 1006 || code == 1011 || code == 1012)) {
+                        onNetworkDrop("Connection interrupted ($code)")
                     } else {
                         onError("Gemini Closed ($code): $detail")
                     }
@@ -119,10 +122,10 @@ class GeminiLiveClient(
                 cancelWatchdog()
                 if (isManualDisconnect) return
                 val msg = t.message ?: response?.message ?: "WebSocket connection failed"
-                if (!setupCompleted && currentTier < 3) {
+                if (!setupCompleted) {
                     tryNextFallbackOrError(msg)
                 } else {
-                    onError(msg)
+                    onNetworkDrop(msg)
                 }
             }
 
@@ -151,11 +154,10 @@ class GeminiLiveClient(
     }
 
     private fun sendSetupPayload(ws: WebSocket, settings: SuzySettings, modelName: String, useExtendedConfig: Boolean) {
-        val strictExecutionDirective = "\n\n[CRITICAL DEVICE & APP COMMAND EXECUTION PROTOCOL]:\n" +
-            "- Tumhare paas real Android device tools hain (control_flashlight, control_connectivity, control_dnd_mode, control_volume_brightness, accessibility_action, execute_omni_command, execute_jarvis_macro_chain, control_app, open_camera).\n" +
-            "- Jab bhi user ek hi sentence mein multiple kaam bole (jaise 'flashlight on karo, DND lagao aur 20 min timer lagao' ya 'night mode / morning mode / focus mode lagao'), toh execute_jarvis_macro_chain tool call karke saare steps ek saath execute karo!\n" +
-            "- Bina tool call kiye kabhi jhootha 'haan kar diya' mat bolo. Tool ka result milne ke baad 1 chhoti natural Hinglish line mein confirm karo.\n" +
-            "- [ULTRA-FAST LIVE LATENCY RULE]: Har sawal ka jawab turant, crisp aur short (1-2 chhoti lines) mein do taaki real-time phone call jaisa instant feel aaye."
+        val strictExecutionDirective = "\n\n[LIVE CALL TOOL & CONVERSATION PROTOCOL]:\n" +
+            "- Use your real Android device tools whenever the user asks for device controls, multi-step macros (execute_jarvis_macro_chain), apps (control_app), screen vision (watch_screen), web search, or location.\n" +
+            "- Never pretend a tool succeeded without calling it. Confirm completed actions naturally in your own warm voice.\n" +
+            "- Keep voice replies natural, expressive, and conversational — short for casual talk, detailed only when genuinely needed."
 
         val setupJson = JSONObject().apply {
             put("setup", JSONObject().apply {
@@ -176,9 +178,9 @@ class GeminiLiveClient(
                         put("automaticActivityDetection", JSONObject().apply {
                             put("disabled", false)
                             put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                            put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                            put("prefixPaddingMs", 80)
-                            put("silenceDurationMs", 320)
+                            put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
+                            put("prefixPaddingMs", 160)
+                            put("silenceDurationMs", 760)
                         })
                     })
                 }

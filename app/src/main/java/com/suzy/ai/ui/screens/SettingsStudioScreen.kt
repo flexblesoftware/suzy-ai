@@ -145,6 +145,13 @@ fun SettingsScreen(
     var personaName by remember(current) { mutableStateOf(current.activePersonaName) }
     var customNote by remember(current) { mutableStateOf(current.customNote) }
     var temperature by remember(current) { mutableFloatStateOf(current.temperature) }
+    var voiceStyle by remember(current) { mutableStateOf(current.voiceStyle) }
+    var speakingSpeed by remember(current) { mutableFloatStateOf(current.speakingSpeed) }
+    var expressiveness by remember(current) { mutableFloatStateOf(current.expressiveness) }
+    var playfulness by remember(current) { mutableFloatStateOf(current.playfulness) }
+    var humorLevel by remember(current) { mutableFloatStateOf(current.humorLevel) }
+    var affectionLevel by remember(current) { mutableFloatStateOf(current.affectionLevel) }
+    var conversationStyle by remember(current) { mutableStateOf(current.conversationStyle) }
     var bargeIn by remember(current) { mutableStateOf(current.bargeInEnabled) }
     var captions by remember(current) { mutableStateOf(current.captionsEnabled) }
     var proximityEar by remember(current) { mutableStateOf(current.proximityEarRoutingEnabled) }
@@ -217,6 +224,13 @@ fun SettingsScreen(
                 customNote = customNote,
                 systemPrompt = SuzyCatalog.resolveHardcodedPrompt(cleanName, current.systemPrompt),
                 temperature = temperature,
+                voiceStyle = voiceStyle,
+                speakingSpeed = speakingSpeed,
+                expressiveness = expressiveness,
+                playfulness = playfulness,
+                humorLevel = humorLevel,
+                affectionLevel = affectionLevel,
+                conversationStyle = conversationStyle,
                 bargeInEnabled = bargeIn,
                 captionsEnabled = captions,
                 proximityEarRoutingEnabled = proximityEar,
@@ -264,7 +278,7 @@ fun SettingsScreen(
         StudioCategory(14, "6. Conversation Language Studio", "Searchable Language Picker (Default: Hinglish hi-en)", Icons.Rounded.RecordVoiceOver, NeonCyan, isNew = true),
         StudioCategory(15, "7. Usage & System Health Studio", "Active Provider Health, Hardware RAM Mode & Diagnostics", Icons.Rounded.BugReport, Color(0xFF34D399), isNew = true),
         StudioCategory(2, "8. Voice & Audio Pipeline Tuning", "12 Female + 4 Male Hero Voices, Audio Profiles & Boost", Icons.Rounded.RecordVoiceOver, NeonPink),
-        StudioCategory(3, "9. Persona & Behavior Studio", "Suzy, Vikram South Hero, Zara, Tara & Custom Note", Icons.Rounded.Face, NeonPurple),
+        StudioCategory(3, "9. Personality & Voice Style Studio", "Voice Style, Speed, Expressiveness, Playfulness, Humor & Affection", Icons.Rounded.Face, NeonPurple),
         StudioCategory(4, "10. ORB, Theme & HUD Customizer", "6 ORB Shaders, ORB Colors, 6 UI Skins & Low-Effects", Icons.Rounded.Palette, Color(0xFFF59E0B)),
         StudioCategory(5, "11. Wake-Word & Sensors Lab", "Custom Wake Phrase, Shake-to-Call & Flip-to-Mute", Icons.Rounded.Hearing, Color(0xFF34D399)),
         StudioCategory(6, "12. Call & Notification Alerts Studio", "Gemini Call Voice, Repeat Count, OTP & Lock Guard", Icons.Rounded.NotificationsActive, NeonCyan),
@@ -832,9 +846,81 @@ fun SettingsScreen(
                     }
 
                     3 -> {
+                        GlassCard(accentBorder = NeonPink, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("NATURAL PERSONALITY & VOICE TUNING", color = NeonPink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Defaults are already tuned for a natural, warm human-like conversation. Customize anytime:", color = TextSecondary, fontSize = 11.sp)
+
+                                Text("Voice Style", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    SuzyCatalog.voiceStylePresets.forEach { preset ->
+                                        FilterChip(
+                                            selected = voiceStyle.equals(preset.label, true),
+                                            onClick = {
+                                                voiceStyle = preset.label
+                                                voiceName = preset.recommendedVoice
+                                            },
+                                            label = { Text(preset.label, fontSize = 11.sp) }
+                                        )
+                                    }
+                                }
+
+                                Text("Conversation Style", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    SuzyCatalog.conversationStylePresets.forEach { cs ->
+                                        FilterChip(
+                                            selected = conversationStyle.equals(cs, true),
+                                            onClick = { conversationStyle = cs },
+                                            label = { Text(cs, fontSize = 11.sp) }
+                                        )
+                                    }
+                                }
+
+                                Text("Speaking Speed: ${String.format(Locale.US, "%.2fx", speakingSpeed)}", color = TextPrimary, fontSize = 12.sp)
+                                Slider(value = speakingSpeed, onValueChange = { speakingSpeed = it }, valueRange = 0.75f..1.25f)
+
+                                Text("Expressiveness: ${(expressiveness * 100).toInt()}%", color = TextPrimary, fontSize = 12.sp)
+                                Slider(
+                                    value = expressiveness,
+                                    onValueChange = {
+                                        expressiveness = it
+                                        temperature = (0.55f + it * 0.55f).coerceIn(0.45f, 1.15f)
+                                    },
+                                    valueRange = 0f..1f
+                                )
+
+                                Text("Playfulness: ${(playfulness * 100).toInt()}%", color = TextPrimary, fontSize = 12.sp)
+                                Slider(value = playfulness, onValueChange = { playfulness = it }, valueRange = 0f..1f)
+
+                                Text("Humor & Teasing: ${(humorLevel * 100).toInt()}%", color = TextPrimary, fontSize = 12.sp)
+                                Slider(value = humorLevel, onValueChange = { humorLevel = it }, valueRange = 0f..1f)
+
+                                Text("Affection Level: ${(affectionLevel * 100).toInt()}%", color = TextPrimary, fontSize = 12.sp)
+                                Slider(value = affectionLevel, onValueChange = { affectionLevel = it }, valueRange = 0f..1f)
+
+                                Button(
+                                    onClick = {
+                                        voiceStyle = "Natural & Warm"
+                                        voiceName = "Aoede"
+                                        conversationStyle = "Balanced Natural"
+                                        speakingSpeed = 1.0f
+                                        expressiveness = 0.72f
+                                        playfulness = 0.60f
+                                        humorLevel = 0.55f
+                                        affectionLevel = 0.65f
+                                        temperature = 0.88f
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("RESET TO NATURAL DEFAULT", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
                         GlassCard(accentBorder = NeonPurple, modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("Active Persona (Female + Vikram South Hero)", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Active Persona (Suzy + Companions)", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                                     SuzyCatalog.personas.forEach { p ->
                                         FilterChip(
@@ -851,8 +937,6 @@ fun SettingsScreen(
                                     minLines = 2,
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                Text("Expressiveness: ${String.format(Locale.US, "%.2f", temperature)}", color = TextPrimary, fontSize = 12.sp)
-                                Slider(value = temperature, onValueChange = { temperature = it }, valueRange = 0.3f..1.4f)
                             }
                         }
                     }

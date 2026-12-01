@@ -1,7 +1,9 @@
 package com.suzy.ai
 
 import com.suzy.ai.brain.JarvisMacroEngine
-import com.suzy.ai.brain.OmniCommandRouter
+import com.suzy.ai.brain.SuzyEmotionEngine
+import com.suzy.ai.brain.SuzyPersonalityEngine
+import com.suzy.ai.brain.UserEmotion
 import com.suzy.ai.data.DataBackupManager
 import com.suzy.ai.data.SuzySettings
 import com.suzy.ai.tools.ToolRegistry
@@ -33,6 +35,33 @@ class SuzyPhase4UnitTests {
         val (title, steps) = JarvisMacroEngine.expandToExecutableSteps("good morning suzy", emptyList())
         assertEquals("Morning Jarvis Protocol", title)
         assertTrue(steps.size >= 4)
+    }
+
+    @Test
+    fun testEmotionEngineSoftContextualDetection() {
+        val tired = SuzyEmotionEngine.analyzeContext("Aaj bahut thak gaya hoon, neend aa rahi hai")
+        assertEquals(UserEmotion.TIRED, tired.emotion)
+
+        val excited = SuzyEmotionEngine.analyzeContext("Yay! Good news, main select ho gaya!")
+        assertEquals(UserEmotion.EXCITED, excited.emotion)
+
+        val sad = SuzyEmotionEngine.analyzeContext("Yaar aaj bahut udaas lag raha hai, dil theek nahi hai")
+        assertEquals(UserEmotion.SAD, sad.emotion)
+    }
+
+    @Test
+    fun testPersonalityPromptIncludesNaturalRulesAndReconnectGuard() {
+        val settings = SuzySettings(activePersonaName = "Suzy", voiceStyle = "Natural & Warm")
+        val prompt = SuzyPersonalityEngine.buildSystemInstruction(
+            settings = settings,
+            memories = emptyList(),
+            emotionSignal = SuzyEmotionEngine.buildSignal(UserEmotion.HAPPY),
+            isLiveVoiceCall = true,
+            reconnectContextLines = listOf("[09:00 AM] Shahid: Hey Suzy", "[09:00 AM] Suzy: Haan bolo!")
+        )
+        assertTrue(prompt.contains("NATURAL FEMALE PERSONALITY"))
+        assertTrue(prompt.contains("DO NOT repeat your last reply"))
+        assertTrue(prompt.contains("Voice Style: Natural & Warm"))
     }
 
     @Test

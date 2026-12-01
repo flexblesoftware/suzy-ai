@@ -21,6 +21,9 @@ import com.suzy.ai.brain.AgentStepTrace
 import com.suzy.ai.brain.OmniCommandRouter
 import com.suzy.ai.brain.PendingConfirmationRequest
 import com.suzy.ai.brain.SuzyAgentEngine
+import com.suzy.ai.brain.SuzyEmotionEngine
+import com.suzy.ai.brain.SuzyPersonalityEngine
+import com.suzy.ai.brain.UserEmotion
 import com.suzy.ai.network.WebSearchClient
 import com.suzy.ai.util.LocationHelper
 import com.suzy.ai.data.AutomationRuleItem
@@ -71,7 +74,9 @@ import kotlin.math.sqrt
 enum class SuzyState {
     IDLE,
     CONNECTING,
+    RECONNECTING,
     LISTENING,
+    THINKING,
     SPEAKING,
     ERROR
 }
@@ -107,7 +112,10 @@ data class SuzyUiState(
     val latestScreenSummary: String = "",
     val pendingNavigationRoute: String? = null,
     val isExternalMicYielded: Boolean = false,
-    val externalMicReason: String = ""
+    val externalMicReason: String = "",
+    val detectedEmotion: UserEmotion = UserEmotion.NEUTRAL,
+    val emotionHintLabel: String = "",
+    val reconnectAttempt: Int = 0
 )
 
 class SuzyViewModel(application: Application) : AndroidViewModel(application), SensorEventListener {
@@ -257,6 +265,11 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     private var chatRequestJob: Job? = null
     private var agentWorkflowJob: Job? = null
     private var liveScreenVisionJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var thinkingWatchdogJob: Job? = null
+    @Volatile private var reconnectAttempts: Int = 0
+    @Volatile private var lastAvgVoiceEnergy: Float = 0f
+    @Volatile private var currentEmotionSignal = SuzyEmotionEngine.buildSignal(UserEmotion.NEUTRAL)
     private var sessionStartMillis: Long = 0L
     private val sessionTurnLines = mutableListOf<String>()
     private val userSpeechBuffer = StringBuilder()
@@ -691,7 +704,11 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             )
             _uiState.update { it.copy(isChatSending = true, streamingChatText = "") }
 
-            val enriched = buildEnrichedSettings(currentSet)
+            val recentSnippet = chatMessages.value.takeLast(3).joinToString(" ") { it.text }
+            val emotionSig = SuzyEmotionEngine.analyzeContext(cleanText, recentSnippet)
+            currentEmotionSignal = emotionSig
+            _uiState.update { it.copy(detectedEmotion = emotionSig.emotion, emotionHintLabel = if (emotionSig.emotion == UserEmotion.NEUTRAL) "" else emotionSig.emotion.displayLabel) }
+            val enriched = buildEnrichedSettings(currentSet, isLiveVoiceCall = false)
             val agentOutcome = SuzyAgentEngine.runAutonomousAgentTurn(
                 context = appContext,
                 settings = currentSet,
@@ -1026,37 +1043,23 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         _uiState.update { it.copy(callDurationSec = 0L) }
     }
 
-    private fun buildEnrichedSettings(base: SuzySettings): SuzySettings {
-        val hardcodedBasePrompt = SuzyCatalog.resolveHardcodedPrompt(base.activePersonaName, base.systemPrompt)
-        val mood = SuzyCatalog.moods.firstOrNull { it.id == base.activeMoodId }
-        val savedMemories = if (base.guestModeActive) emptyList() else memories.value
-
-        val promptBuilder = StringBuilder(hardcodedBasePrompt.trim())
-        promptBuilder.append("\n\n[OWNER & APP SELF-AWARENESS]:")
-        promptBuilder.append("\n- Owner Name: ${base.ownerName} (Title: ${base.ownerNickname})")
-        promptBuilder.append("\n- Preferred Conversation Language: ${base.conversationLanguage}. Always reply naturally in this language unless the user switches.")
-        promptBuilder.append("\n- Current Persona: ${base.activePersonaName} | Voice: ${base.voiceName} | ORB Style: ${base.orbStyle} | Theme: ${base.uiThemeSkin}")
-        promptBuilder.append("\n- Bond XP: ${base.bondXp} | Streak: ${base.streakDays} days | Trust Score: ${base.trustScore}/100 | Narazgi/Anger Level: ${base.angerLevel}% | Roast Style: ${base.roastIntensity} | Jealousy: ${base.jealousyLevel}")
-        if (base.angerLevel >= 40) {
-            promptBuilder.append("\n- [ATTITUDE ALERT]: Tum abhi user se ${base.angerLevel}% naraz ho. Chhote, teekhe jawab do jab tak user sorry bol kar mana na le (kabhi gaali mat dena).")
-        }
-        if (base.customNote.isNotBlank()) {
-            promptBuilder.append("\n- [OWNER PERSONAL INSTRUCTION]: ${base.customNote.trim()}")
-        }
-        if (mood != null) {
-            promptBuilder.append("\n- [CURRENT LIVE MOOD - ${mood.label}]: ${mood.instruction}")
-        }
-        if (savedMemories.isNotEmpty()) {
-            promptBuilder.append("\n\n[PERMANENT MEMORY VAULT - Hamesha yaad rakho aur naturally baat mein use karo]:")
-            savedMemories.take(30).forEach { mem ->
-                promptBuilder.append("\n- (${mem.category}) ${mem.content}")
-            }
-        }
-        promptBuilder.append("\n\n[CORE INTELLIGENCE & EXECUTION RULES]:")
-        promptBuilder.append("\n1. Be sharp, logical, accurate, and genuinely helpful. Never give childish, evasive, or foolish answers.")
-        promptBuilder.append("\n2. When the user asks for device control, app installation/opening/uninstallation, web search, location, or battery status, use your registered tools and report ONLY verified results.")
-        promptBuilder.append("\n3. For coding, writing, analysis, or explanations, give clear, complete, structured answers. For casual chat or voice calls, keep responses concise and natural.")
-        return base.copy(systemPrompt = promptBuilder.toString())
+    private fun buildEnrichedSettings(
+        base: SuzySettings,
+        isLiveVoiceCall: Boolean = true,
+        reconnectLines: List<String> = emptyList()
+    ): SuzySettings {
+        val dynamicTemp = (0.55f + (base.expressiveness * 0.55f)).coerceIn(0.45f, 1.15f)
+        val composedPrompt = SuzyPersonalityEngine.buildSystemInstruction(
+            settings = base,
+            memories = memories.value,
+            emotionSignal = currentEmotionSignal,
+            isLiveVoiceCall = isLiveVoiceCall,
+            reconnectContextLines = reconnectLines
+        )
+        return base.copy(
+            systemPrompt = composedPrompt,
+            temperature = if (base.activePersonaName.equals("Suzy", true)) dynamicTemp else base.temperature
+        )
     }
 
     private fun persistCurrentTranscriptIfAny() {
@@ -1091,6 +1094,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         return GeminiLiveClient(
             onConnected = {
                 if (gen != sessionGeneration) return@GeminiLiveClient
+                reconnectAttempts = 0
+                reconnectJob?.cancel()
                 val activeName = targetSettings.activePersonaName
                 externalMicGuard.isSuzyActivelyRecording = true
                 AnnouncerStateBridge.isLiveCallSessionActive = true
@@ -1116,8 +1121,12 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                         },
                         onAmplitude = { amp ->
                             if (gen == sessionGeneration) {
-                                _uiState.update { cur ->
-                                    if (cur.state == SuzyState.LISTENING) cur.copy(amplitude = amp) else cur
+                                val now = System.currentTimeMillis()
+                                if (now - lastUiAmpUpdateMs >= 42L) {
+                                    lastUiAmpUpdateMs = now
+                                    _uiState.update { cur ->
+                                        if (cur.state == SuzyState.LISTENING) cur.copy(amplitude = amp) else cur
+                                    }
                                 }
                             }
                         },
@@ -1131,6 +1140,39 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                                     )
                                 }
                             }
+                        },
+                        onUserSpeechStart = { avgEnergy ->
+                            if (gen != sessionGeneration) return@startRecording
+                            lastAvgVoiceEnergy = avgEnergy
+                            thinkingWatchdogJob?.cancel()
+                            if (_uiState.value.state == SuzyState.SPEAKING && targetSettings.bargeInEnabled && avgEnergy >= 0.16f) {
+                                audioEngine.flushPlayback()
+                                _uiState.update {
+                                    it.copy(state = SuzyState.LISTENING, statusText = "$activeName is listening...", amplitude = avgEnergy)
+                                }
+                            } else if (_uiState.value.state == SuzyState.THINKING) {
+                                _uiState.update {
+                                    it.copy(state = SuzyState.LISTENING, statusText = "$activeName is listening...")
+                                }
+                            }
+                        },
+                        onUserSpeechPause = { avgEnergy ->
+                            if (gen != sessionGeneration) return@startRecording
+                            lastAvgVoiceEnergy = avgEnergy
+                            if (_uiState.value.state == SuzyState.LISTENING && !_uiState.value.isMuted) {
+                                _uiState.update {
+                                    it.copy(state = SuzyState.THINKING, statusText = "$activeName is thinking...", amplitude = 0.08f)
+                                }
+                                thinkingWatchdogJob?.cancel()
+                                thinkingWatchdogJob = viewModelScope.launch {
+                                    delay(7500L)
+                                    if (gen == sessionGeneration && _uiState.value.state == SuzyState.THINKING) {
+                                        _uiState.update {
+                                            it.copy(state = SuzyState.LISTENING, statusText = "$activeName is listening...", amplitude = 0.04f)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     )
                 }
@@ -1138,7 +1180,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                     it.copy(
                         state = SuzyState.LISTENING,
                         statusText = "$activeName is listening...",
-                        isWakeWordListening = false
+                        isWakeWordListening = false,
+                        reconnectAttempt = 0
                     )
                 }
                 CallServiceBridge.updateNotification(
@@ -1161,6 +1204,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onAudioOutput = { pcm ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
+                thinkingWatchdogJob?.cancel()
                 if (_uiState.value.state != SuzyState.SPEAKING) {
                     val activeName = targetSettings.activePersonaName
                     _uiState.update {
@@ -1271,12 +1315,29 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onTurnComplete = {
                 if (gen != sessionGeneration) return@GeminiLiveClient
+                thinkingWatchdogJob?.cancel()
+                val spokenByUser = userSpeechBuffer.toString().trim()
                 userSpeechBuffer.clear()
                 lastExecutedVoiceUtterance = ""
                 val activeName = targetSettings.activePersonaName
+                val ts = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
+                if (spokenByUser.isNotBlank()) {
+                    sessionTurnLines.add("[$ts] ${targetSettings.ownerName}: $spokenByUser")
+                    val sig = SuzyEmotionEngine.analyzeContext(
+                        latestUtterance = spokenByUser,
+                        recentHistorySnippet = sessionTurnLines.takeLast(4).joinToString(" "),
+                        avgVoiceEnergy = lastAvgVoiceEnergy
+                    )
+                    currentEmotionSignal = sig
+                    _uiState.update {
+                        it.copy(
+                            detectedEmotion = sig.emotion,
+                            emotionHintLabel = if (sig.emotion == UserEmotion.NEUTRAL) "" else sig.emotion.displayLabel
+                        )
+                    }
+                }
                 val caption = _uiState.value.liveCaption.trim()
                 if (caption.isNotBlank()) {
-                    val ts = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
                     sessionTurnLines.add("[$ts] $activeName: $caption")
                 }
                 _uiState.update {
@@ -1291,18 +1352,25 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onError = { err ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
+                thinkingWatchdogJob?.cancel()
+                reconnectJob?.cancel()
                 externalMicGuard.isSuzyActivelyRecording = false
                 AnnouncerStateBridge.isLiveCallSessionActive = false
                 audioEngine.releaseAll()
                 persistCurrentTranscriptIfAny()
                 liveScreenVisionJob?.cancel()
-        liveScreenVisionJob = null
-        stopCallTimer()
+                liveScreenVisionJob = null
+                stopCallTimer()
                 CallServiceBridge.stopService(appContext)
                 CallAnnouncerService.syncWakeWordState(appContext)
                 _uiState.update {
-                    it.copy(state = SuzyState.ERROR, statusText = "Error: $err", amplitude = 0f)
+                    it.copy(state = SuzyState.ERROR, statusText = "Error: $err", amplitude = 0f, reconnectAttempt = 0)
                 }
+            },
+            onNetworkDrop = { dropReason ->
+                if (gen != sessionGeneration) return@GeminiLiveClient
+                thinkingWatchdogJob?.cancel()
+                scheduleGracefulReconnect(dropReason)
             },
             onClosed = {
                 if (gen != sessionGeneration) return@GeminiLiveClient
@@ -1330,7 +1398,53 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
     private fun isSessionActive(): Boolean {
         val st = _uiState.value.state
-        return st == SuzyState.CONNECTING || st == SuzyState.LISTENING || st == SuzyState.SPEAKING
+        return st == SuzyState.CONNECTING || st == SuzyState.RECONNECTING || st == SuzyState.LISTENING || st == SuzyState.THINKING || st == SuzyState.SPEAKING
+    }
+
+    private fun scheduleGracefulReconnect(reason: String) {
+        if (reconnectAttempts >= 3) {
+            stopSessionInternal(statusOverride = "Connection lost ($reason). Tap Start Call to resume.")
+            return
+        }
+        reconnectAttempts++
+        val attempt = reconnectAttempts
+        val delayMs = when (attempt) {
+            1 -> 1500L
+            2 -> 3000L
+            else -> 5000L
+        }
+        liveClient?.disconnect()
+        liveClient = null
+        audioEngine.flushPlayback()
+        _uiState.update {
+            it.copy(
+                state = SuzyState.RECONNECTING,
+                statusText = "Reconnecting call ($attempt/3)...",
+                amplitude = 0f,
+                reconnectAttempt = attempt
+            )
+        }
+        reconnectJob?.cancel()
+        reconnectJob = viewModelScope.launch {
+            delay(delayMs)
+            if (_uiState.value.state != SuzyState.RECONNECTING) return@launch
+            val base = settings.value
+            val activeKey = base.apiKey.ifBlank { base.backupApiKey }
+            if (activeKey.isBlank()) {
+                stopSessionInternal(statusOverride = "API key missing")
+                return@launch
+            }
+            val gen = ++sessionGeneration
+            val contextSnapshot = sessionTurnLines.takeLast(8)
+            val enriched = buildEnrichedSettings(
+                base = base.copy(apiKey = activeKey),
+                isLiveVoiceCall = true,
+                reconnectLines = contextSnapshot
+            )
+            val client = createClientForGeneration(gen, enriched)
+            liveClient = client
+            client.connect(enriched)
+        }
     }
 
     fun startSession(customSettings: SuzySettings? = null, initialWakePrompt: String? = null) {
@@ -1402,6 +1516,11 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
     private fun stopSessionInternal(statusOverride: String) {
         ++sessionGeneration
+        reconnectAttempts = 0
+        reconnectJob?.cancel()
+        reconnectJob = null
+        thinkingWatchdogJob?.cancel()
+        thinkingWatchdogJob = null
         pendingWakeGreetingPrompt = null
         externalMicGuard.isSuzyActivelyRecording = false
         AnnouncerStateBridge.isLiveCallSessionActive = false
@@ -1423,7 +1542,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             it.copy(
                 state = SuzyState.IDLE,
                 statusText = statusOverride,
-                amplitude = 0f
+                amplitude = 0f,
+                reconnectAttempt = 0
             )
         }
     }

@@ -153,25 +153,21 @@ class AudioEngine(
         }
     }
 
-    /**
-     * Plays a crisp, low-latency feedback chime when the microphone turns ON (ascending tone)
-     * or turns OFF / muted (descending tone).
-     */
     fun playMicToggleSound(isMicOn: Boolean) {
         scope.launch(Dispatchers.IO) {
             var tg: ToneGenerator? = null
             try {
-                tg = ToneGenerator(AudioManager.STREAM_MUSIC, 82)
+                tg = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
                 if (isMicOn) {
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 95)
-                    delay(105L)
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 130)
-                    delay(145L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 90)
+                    delay(100L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 125)
+                    delay(140L)
                 } else {
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 95)
-                    delay(105L)
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
-                    delay(145L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 90)
+                    delay(100L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 125)
+                    delay(140L)
                 }
             } catch (_: Exception) {
             } finally {
@@ -253,7 +249,9 @@ class AudioEngine(
     fun startRecording(
         onAudioChunk: (ByteArray) -> Unit,
         onAmplitude: (Float) -> Unit,
-        onError: (String) -> Unit = {}
+        onError: (String) -> Unit = {},
+        onUserSpeechStart: (avgEnergy: Float) -> Unit = {},
+        onUserSpeechPause: (avgEnergy: Float) -> Unit = {}
     ) {
         if (!hasRecordPermission()) {
             onError("Microphone permission (RECORD_AUDIO) is not granted")
@@ -275,6 +273,13 @@ class AudioEngine(
             val chunkBytes = ByteArray(1280) // 40ms frame at 16kHz 16-bit mono
             var consecutiveReadErrors = 0
 
+            // Natural conversational VAD state (for fast barge-in & smooth Thinking indicator)
+            var isUserSpeakingNow = false
+            var voicedFramesStreak = 0
+            var silentFramesStreak = 0
+            var utteranceEnergySum = 0f
+            var utteranceEnergyCount = 0
+
             try {
                 recorder.startRecording()
                 if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
@@ -285,6 +290,9 @@ class AudioEngine(
 
                 while (isActive && isRecording) {
                     if (isMuted || focusPausedBySystem) {
+                        isUserSpeakingNow = false
+                        voicedFramesStreak = 0
+                        silentFramesStreak = 0
                         onAmplitude(0f)
                         delay(80L)
                         continue
@@ -308,8 +316,35 @@ class AudioEngine(
                             i += 2
                         }
                         val rms = if (samples > 0) sqrt(sumSq / samples) else 0.0
-                        val normAmp = (rms / 7500.0).toFloat().coerceIn(0f, 1f)
+                        val normAmp = (rms / 7200.0).toFloat().coerceIn(0f, 1f)
                         onAmplitude(normAmp)
+
+                        // Hysteresis speech detection (40ms per frame):
+                        // ~160ms sustained speech to trigger speech-start, ~720ms quiet to signal turn pause
+                        if (normAmp >= 0.085f) {
+                            voicedFramesStreak++
+                            silentFramesStreak = 0
+                            utteranceEnergySum += normAmp
+                            utteranceEnergyCount++
+                            if (!isUserSpeakingNow && voicedFramesStreak >= 4) {
+                                isUserSpeakingNow = true
+                                val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else normAmp
+                                onUserSpeechStart(avg)
+                            }
+                        } else {
+                            voicedFramesStreak = 0
+                            if (isUserSpeakingNow) {
+                                silentFramesStreak++
+                                if (silentFramesStreak >= 18) { // ~720ms natural pause
+                                    isUserSpeakingNow = false
+                                    silentFramesStreak = 0
+                                    val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else 0f
+                                    utteranceEnergySum = 0f
+                                    utteranceEnergyCount = 0
+                                    onUserSpeechPause(avg)
+                                }
+                            }
+                        }
                     } else if (read < 0) {
                         consecutiveReadErrors++
                         if (consecutiveReadErrors >= 10) {
@@ -420,7 +455,7 @@ class AudioEngine(
             i += 2
         }
         val rms = if (samples > 0) sqrt(sumSq / samples) else 0.0
-        onAmplitude((rms / 8500.0).toFloat().coerceIn(0f, 1f))
+        onAmplitude((rms / 8200.0).toFloat().coerceIn(0f, 1f))
     }
 
     fun flushPlayback() {

@@ -103,6 +103,7 @@ import com.suzy.ai.data.SuzySettings
 import com.suzy.ai.ui.components.ActiveUiStyleHolder
 import com.suzy.ai.ui.components.GlassBackground
 import com.suzy.ai.ui.components.GlassCard
+import com.suzy.ai.ui.components.LiveVoiceWaveform
 import com.suzy.ai.ui.components.SuzyOrb
 import com.suzy.ai.ui.theme.NeonCyan
 import com.suzy.ai.ui.theme.NeonPink
@@ -301,7 +302,9 @@ fun HomeScreen(
     GlassBackground {
         Column(modifier = Modifier.fillMaxSize()) {
             val isCallLive = uiState.state == SuzyState.CONNECTING ||
+                uiState.state == SuzyState.RECONNECTING ||
                 uiState.state == SuzyState.LISTENING ||
+                uiState.state == SuzyState.THINKING ||
                 uiState.state == SuzyState.SPEAKING
             if (isCallLive && selectedTab != 0) {
                 GlassCard(
@@ -525,7 +528,9 @@ private fun OrbTab(
     onOpenSettings: () -> Unit
 ) {
     val isActive = uiState.state == SuzyState.CONNECTING ||
+        uiState.state == SuzyState.RECONNECTING ||
         uiState.state == SuzyState.LISTENING ||
+        uiState.state == SuzyState.THINKING ||
         uiState.state == SuzyState.SPEAKING
 
     val emotions = listOf(
@@ -649,10 +654,30 @@ private fun OrbTab(
                 spinSpeed = if (settings.lowEffectsMode) 0.35f else settings.orbSpinSpeed
             )
 
+            if (isActive) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LiveVoiceWaveform(
+                    state = uiState.state,
+                    amplitude = uiState.amplitude,
+                    isMuted = uiState.isMuted,
+                    lowEffectsMode = settings.lowEffectsMode
+                )
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
 
+            val stateTag = when (uiState.state) {
+                SuzyState.LISTENING -> if (uiState.isMuted) "MUTED" else "LISTENING"
+                SuzyState.THINKING -> "THINKING"
+                SuzyState.SPEAKING -> "SPEAKING"
+                SuzyState.CONNECTING -> "CONNECTING"
+                SuzyState.RECONNECTING -> "RECONNECTING"
+                SuzyState.ERROR -> "ERROR"
+                SuzyState.IDLE -> ""
+            }
+            val vibeSuffix = if (isActive && uiState.emotionHintLabel.isNotBlank()) "  •  ${uiState.emotionHintLabel}" else ""
             val pillText = when {
-                isActive -> "${uiState.statusText}  •  LOCK-SCREEN ACTIVE"
+                isActive -> "$stateTag  •  ${uiState.statusText}$vibeSuffix"
                 uiState.audioBlockReason == AudioBlockReason.MEDIA_PLAYING -> "Media Playing • Mic & Wake Word Auto-Paused"
                 uiState.audioBlockReason == AudioBlockReason.PHONE_CALL_ACTIVE -> "Call Active • Privacy Shield Locked Mic"
                 else -> uiState.statusText
@@ -660,11 +685,13 @@ private fun OrbTab(
 
             GlassCard(
                 shape = RoundedCornerShape(50),
-                accentBorder = when {
-                    uiState.state == SuzyState.SPEAKING -> NeonPink
-                    uiState.state == SuzyState.LISTENING -> NeonCyan
-                    uiState.state == SuzyState.ERROR -> Color(0xFFEF4444)
-                    else -> NeonPurple
+                accentBorder = when (uiState.state) {
+                    SuzyState.SPEAKING -> NeonPink
+                    SuzyState.LISTENING -> if (uiState.isMuted) Color(0xFFEF4444) else NeonCyan
+                    SuzyState.THINKING -> Color(0xFFC084FC)
+                    SuzyState.CONNECTING, SuzyState.RECONNECTING -> Color(0xFFF59E0B)
+                    SuzyState.ERROR -> Color(0xFFEF4444)
+                    SuzyState.IDLE -> NeonPurple
                 }
             ) {
                 Text(

@@ -329,7 +329,7 @@ object OmniCommandRouter {
         // 0b. Tap / Click Any Visible Element on Screen
         if (lower.startsWith("click ") || lower.startsWith("tap ") || lower.contains("par click") || lower.contains("par tap")) {
             val target = norm
-                .replace(Regex("(?i)\b(suji|suzy|vikram|par click karo|par click|par tap karo|par tap|click on|tap on|click|tap|karo|please)\b"), " ")
+                .replace(Regex("(?i)\\b(suji|suzy|vikram|par click karo|par click|par tap karo|par tap|click on|tap on|click|tap|karo|please)\\b"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
             if (target.isNotBlank()) {
