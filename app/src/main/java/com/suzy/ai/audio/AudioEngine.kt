@@ -734,16 +734,10 @@ class AudioEngine(
                             pauseCallbackFiredForUtterance = false
                             notifyVoiceActivity(false)
 
-                            if (allowHeadsetBargeIn() && isPlaybackActiveNow()) {
-                                val onBuiltInSpeaker = isUsingBuiltInSpeaker()
-                                val bargeThreshold = if (onBuiltInSpeaker) {
-                                    // Speakerphone double-talk protection: requires strong close-mic voice above speaker output
-                                    max(0.42f, currentPlaybackRms * 1.48f).coerceAtMost(0.68f)
-                                } else {
-                                    // Bluetooth / Wired headset / Earpiece: instant effortless barge-in
-                                    max(0.18f, ambientNoiseFloor * 3.0f).coerceAtMost(0.38f)
-                                }
-                                val requiredFrames = if (onBuiltInSpeaker) 5 else 3
+                            if (allowHeadsetBargeIn() && isPlaybackActiveNow() && !isUsingBuiltInSpeaker()) {
+                                // Auto barge-in ONLY on Bluetooth/Wired headset or Earpiece (prevents speakerphone echo from cutting Suzy's voice!)
+                                val bargeThreshold = max(0.20f, ambientNoiseFloor * 3.2f).coerceAtMost(0.40f)
+                                val requiredFrames = 3
                                 if (normAmp >= bargeThreshold) {
                                     bargeInStreak++
                                     if (bargeInStreak >= requiredFrames) {
@@ -887,7 +881,7 @@ class AudioEngine(
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
-            val bufSize = max(minBuf * 2, 8192)
+            val bufSize = max(minBuf * 4, 24576)
             return try {
                 val attrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)

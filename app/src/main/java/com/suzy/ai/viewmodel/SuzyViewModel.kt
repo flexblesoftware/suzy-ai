@@ -1472,17 +1472,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onAudioOutput = { pcm ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
-                if (suppressedDuplicateTurnActive) return@GeminiLiveClient
-                val nowElapsed = SystemClock.elapsedRealtime()
-                val msSinceLastAiEnd = if (lastAiPlaybackFinishedAtMs > 0L) (nowElapsed - lastAiPlaybackFinishedAtMs) else Long.MAX_VALUE
-                // ZERO-REPEAT GATE: Drop phantom unprompted 2nd-turn audio arriving right after previous AI turn,
-                // while NEVER dropping a genuine reply after user speech or first-turn conversation!
-                if (!awaitingAiReplyForTurn) {
-                    if (msSinceLastAiEnd < 1100L) {
-                        return@GeminiLiveClient
-                    }
-                    awaitingAiReplyForTurn = true
-                }
+                awaitingAiReplyForTurn = true
 
                 thinkingWatchdogJob?.cancel()
                 turnDrainJob?.cancel()
@@ -1512,20 +1502,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onTextOutput = { text ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
-                if (suppressedDuplicateTurnActive) return@GeminiLiveClient
-                val msSinceLastAiEnd = if (lastAiPlaybackFinishedAtMs > 0L) (SystemClock.elapsedRealtime() - lastAiPlaybackFinishedAtMs) else Long.MAX_VALUE
-                if (!awaitingAiReplyForTurn && msSinceLastAiEnd < 1100L) return@GeminiLiveClient
                 val nextCaption = (_uiState.value.liveCaption + text).takeLast(320)
-                val msSincePrev = SystemClock.elapsedRealtime() - lastAiPlaybackFinishedAtMs
-                // If Gemini 2.5 Native Audio glitches and starts repeating the exact same sentence a 2nd time,
-                // cut off the duplicate tail immediately so the user NEVER hears 2x repetition!
-                if (EchoGuardHelper.isIntraTurnSelfRepetition(nextCaption) ||
-                    EchoGuardHelper.isImmediateDuplicateTurn(nextCaption, lastAiSpokenOutput, msSincePrev)
-                ) {
-                    suppressedDuplicateTurnActive = true
-                    audioEngine.flushPlayback()
-                    return@GeminiLiveClient
-                }
                 _uiState.update { cur ->
                     cur.copy(liveCaption = nextCaption, lastCaption = nextCaption)
                 }
@@ -1616,8 +1593,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onInterrupted = {
                 if (gen != sessionGeneration) return@GeminiLiveClient
-                // Ignore server false-interrupts while on speakerphone with strict echo gate active
-                if (audioEngine.isUsingBuiltInSpeaker() && audioEngine.isEchoGateActive()) return@GeminiLiveClient
+                // Ignore server false-interrupts while on speakerphone during active playback
+                if (audioEngine.isUsingBuiltInSpeaker() && (audioEngine.isEchoGateActive() || audioEngine.isPlaybackActiveNow())) return@GeminiLiveClient
                 turnDrainJob?.cancel()
                 receivedAudioInCurrentTurn = false
                 suppressedDuplicateTurnActive = false
