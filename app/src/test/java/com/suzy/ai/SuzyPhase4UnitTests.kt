@@ -10,9 +10,12 @@ import com.suzy.ai.data.SuzySettings
 import com.suzy.ai.security.BiometricAuthHelper
 import com.suzy.ai.security.BiometricAvailability
 import com.suzy.ai.tools.ToolRegistry
+import com.suzy.ai.ui.components.sanitizeNumericPin
+import com.suzy.ai.ui.components.validateNewPinPair
 import androidx.biometric.BiometricManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -178,5 +181,14 @@ class SuzyPhase4UnitTests {
         val noHw = BiometricAuthHelper.mapBiometricResult(BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE)
         assertEquals(BiometricAvailability.NO_HARDWARE, noHw.availability)
         assertFalse(noHw.isReady)
+    }
+
+    @Test
+    fun testMasterPinSanitizationAndValidation() {
+        assertEquals("4829", sanitizeNumericPin("48a2-9!"))
+        assertEquals("123456", sanitizeNumericPin("123456789"))
+        assertEquals("PIN kam se kam 4 digits ka hona chahiye", validateNewPinPair("123", "123"))
+        assertEquals("Dono PIN match nahi kar rahe", validateNewPinPair("1234", "4321"))
+        assertNull(validateNewPinPair("2580", "2580"))
     }
 }

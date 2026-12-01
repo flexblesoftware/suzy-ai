@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -76,6 +78,7 @@ import kotlinx.coroutines.launch
 import com.suzy.ai.ui.components.BiometricLockControls
 import com.suzy.ai.ui.components.GlassBackground
 import com.suzy.ai.ui.components.GlassCard
+import com.suzy.ai.ui.components.sanitizeNumericPin
 import com.suzy.ai.ui.theme.NeonCyan
 import com.suzy.ai.ui.theme.NeonPink
 import com.suzy.ai.ui.theme.NeonPurple
@@ -1090,15 +1093,33 @@ fun SettingsScreen(
                                 OutlinedTextField(value = ownerName, onValueChange = { ownerName = it }, label = { Text("Owner Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 OutlinedTextField(value = ownerNickname, onValueChange = { ownerNickname = it }, label = { Text("Boss / Owner Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 OutlinedTextField(value = ownerPassphrase, onValueChange = { ownerPassphrase = it }, label = { Text("Secret Voice Passphrase") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                OutlinedTextField(value = ownerPin, onValueChange = { ownerPin = it.take(6) }, label = { Text("Master Owner PIN") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(
+                                    value = ownerPin,
+                                    onValueChange = { ownerPin = sanitizeNumericPin(it) },
+                                    label = { Text("Master Owner PIN (4–6 digits)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                    trailingIcon = {
+                                        IconButton(onClick = { showKey = !showKey }) {
+                                            Icon(if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                                 OutlinedTextField(value = stealthCodeword, onValueChange = { stealthCodeword = it }, label = { Text("Stealth Panic Codeword") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 BiometricLockControls(
                                     appLockEnabled = appLockEnabled,
                                     fingerprintLockEnabled = fingerprintLockEnabled,
                                     ownerName = ownerName.ifBlank { current.ownerName },
-                                    onLockSettingsChanged = { appLock, fpLock ->
+                                    currentPin = ownerPin,
+                                    onLockSettingsChanged = { appLock, fpLock, newPin ->
                                         appLockEnabled = appLock
                                         fingerprintLockEnabled = fpLock
+                                        if (newPin != null) {
+                                            ownerPin = newPin
+                                        }
+                                        commitAll()
                                     },
                                     onLockAppNow = {
                                         commitAll()

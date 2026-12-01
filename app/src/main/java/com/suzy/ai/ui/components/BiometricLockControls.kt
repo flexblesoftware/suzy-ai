@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -36,23 +37,28 @@ import com.suzy.ai.security.BiometricAuthHelper
 import com.suzy.ai.security.BiometricAvailability
 import com.suzy.ai.security.findFragmentActivity
 import com.suzy.ai.ui.theme.NeonCyan
+import com.suzy.ai.ui.theme.NeonPurple
 import com.suzy.ai.ui.theme.TextPrimary
 import com.suzy.ai.ui.theme.TextSecondary
 
 /**
- * Shared App Lock & Fingerprint Biometric setup controls used across Settings Studio and Owner Voice ID.
+ * Shared App Lock, Master PIN setup & Fingerprint Biometric controls used across
+ * Settings Studio and Owner Voice ID.
  */
 @Composable
 fun BiometricLockControls(
     appLockEnabled: Boolean,
     fingerprintLockEnabled: Boolean,
     ownerName: String,
-    onLockSettingsChanged: (appLockEnabled: Boolean, fingerprintLockEnabled: Boolean) -> Unit,
+    currentPin: String = "1234",
+    onLockSettingsChanged: (appLockEnabled: Boolean, fingerprintLockEnabled: Boolean, newPin: String?) -> Unit,
     onLockAppNow: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var refreshTick by remember { mutableIntStateOf(0) }
+    var showPinDialog by remember { mutableStateOf(false) }
+    var pendingEnableAfterPin by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -68,7 +74,77 @@ fun BiometricLockControls(
         BiometricAuthHelper.checkAvailability(context)
     }
 
+    val cleanPin = sanitizeNumericPin(currentPin)
+    val isDefaultPin = cleanPin.length < 4 || cleanPin == "1234"
+
+    if (showPinDialog) {
+        val pending = pendingEnableAfterPin
+        PinSetupDialog(
+            title = if (isDefaultPin) "Setup Master PIN" else "Change Master PIN",
+            subtitle = if (isDefaultPin) {
+                "Abhi default PIN (1234) active hai. Apna personal 4–6 digit PIN set karein."
+            } else {
+                "Apna naya 4–6 digit numeric Master PIN enter aur confirm karein."
+            },
+            keepDefaultLabel = if (pending != null) "KEEP 1234" else null,
+            onKeepDefault = if (pending != null) {
+                {
+                    onLockSettingsChanged(pending.first, pending.second, "1234")
+                    pendingEnableAfterPin = null
+                    showPinDialog = false
+                    Toast.makeText(context, "App Lock ON (Fallback PIN: 1234)", Toast.LENGTH_SHORT).show()
+                }
+            } else null,
+            onPinSaved = { newPin ->
+                val targetAppLock = pending?.first ?: appLockEnabled
+                val targetFpLock = pending?.second ?: fingerprintLockEnabled
+                onLockSettingsChanged(targetAppLock, targetFpLock, newPin)
+                pendingEnableAfterPin = null
+                showPinDialog = false
+                Toast.makeText(context, "Master PIN saved!", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = {
+                pendingEnableAfterPin = null
+                showPinDialog = false
+            }
+        )
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isDefaultPin) "Master PIN: Default (1234)" else "Master PIN: Custom (${cleanPin.length} digits)",
+                    color = if (isDefaultPin) Color(0xFFF59E0B) else Color(0xFF34D399),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (isDefaultPin) "Naya PIN set karne ke liye Setup button dabayein" else "Fingerprint fallback aur App Lock ke liye active",
+                    color = TextSecondary,
+                    fontSize = 10.sp
+                )
+            }
+            Button(
+                onClick = {
+                    pendingEnableAfterPin = null
+                    showPinDialog = true
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = NeonPurple)
+            ) {
+                Text(
+                    text = if (isDefaultPin) "SETUP PIN" else "CHANGE PIN",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -90,7 +166,14 @@ fun BiometricLockControls(
             Switch(
                 checked = appLockEnabled,
                 onCheckedChange = { enabled ->
-                    onLockSettingsChanged(enabled, if (enabled) fingerprintLockEnabled else false)
+                    if (!enabled) {
+                        onLockSettingsChanged(false, false, null)
+                    } else if (isDefaultPin) {
+                        pendingEnableAfterPin = true to fingerprintLockEnabled
+                        showPinDialog = true
+                    } else {
+                        onLockSettingsChanged(true, fingerprintLockEnabled, null)
+                    }
                 }
             )
         }
@@ -126,7 +209,7 @@ fun BiometricLockControls(
                 checked = fingerprintLockEnabled,
                 onCheckedChange = { wantEnable ->
                     if (!wantEnable) {
-                        onLockSettingsChanged(appLockEnabled, false)
+                        onLockSettingsChanged(appLockEnabled, false, null)
                         return@Switch
                     }
                     if (!biometricStatus.isReady) {
@@ -144,8 +227,14 @@ fun BiometricLockControls(
                         subtitle = "Verify fingerprint for $ownerName",
                         negativeButtonText = "Cancel",
                         onSuccess = {
-                            onLockSettingsChanged(true, true)
-                            Toast.makeText(context, "Fingerprint Lock verified & enabled!", Toast.LENGTH_SHORT).show()
+                            if (isDefaultPin) {
+                                pendingEnableAfterPin = true to true
+                                showPinDialog = true
+                                Toast.makeText(context, "Fingerprint verified! Now set your fallback PIN.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                onLockSettingsChanged(true, true, null)
+                                Toast.makeText(context, "Fingerprint Lock verified & enabled!", Toast.LENGTH_SHORT).show()
+                            }
                         },
                         onFallbackPin = {
                             Toast.makeText(context, "Fingerprint setup cancelled", Toast.LENGTH_SHORT).show()

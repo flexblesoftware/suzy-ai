@@ -25,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +51,8 @@ import com.suzy.ai.security.BiometricAvailability
 import com.suzy.ai.security.findFragmentActivity
 import com.suzy.ai.ui.components.GlassBackground
 import com.suzy.ai.ui.components.GlassCard
+import com.suzy.ai.ui.components.PinRecoveryDialog
+import com.suzy.ai.ui.components.sanitizeNumericPin
 import com.suzy.ai.ui.theme.NeonCyan
 import com.suzy.ai.ui.theme.NeonPink
 import com.suzy.ai.ui.theme.NeonPurple
@@ -60,16 +63,19 @@ import com.suzy.ai.ui.theme.TextSecondary
 fun AppLockScreen(
     expectedPin: String,
     ownerName: String,
+    ownerPassphrase: String = "",
     fingerprintEnabled: Boolean = false,
+    onResetPin: ((String) -> Unit)? = null,
     onUnlocked: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val targetPin = expectedPin.ifBlank { "1234" }
+    val targetPin = sanitizeNumericPin(expectedPin).let { if (it.length >= 4) it else "1234" }
     var entered by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf("") }
     var refreshTick by remember { mutableIntStateOf(0) }
     var autoPrompted by remember { mutableStateOf(false) }
+    var showPinRecovery by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -108,6 +114,19 @@ fun AppLockScreen(
             autoPrompted = true
             triggerFingerprintPrompt()
         }
+    }
+
+    if (showPinRecovery && onResetPin != null) {
+        PinRecoveryDialog(
+            ownerName = ownerName,
+            expectedPassphrase = ownerPassphrase,
+            onPinResetAndUnlock = { newPin ->
+                onResetPin(newPin)
+                showPinRecovery = false
+                onUnlocked()
+            },
+            onDismiss = { showPinRecovery = false }
+        )
     }
 
     fun pushDigit(d: String) {
@@ -258,6 +277,18 @@ fun AppLockScreen(
                             Text("ENROLL FINGERPRINT", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+                }
+            }
+
+            if (onResetPin != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                TextButton(onClick = { showPinRecovery = true }) {
+                    Text(
+                        text = "Forgot PIN? Reset / Setup PIN",
+                        color = NeonCyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }

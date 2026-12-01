@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
@@ -57,6 +58,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -66,6 +69,7 @@ import com.suzy.ai.data.SecurityAuditItem
 import com.suzy.ai.data.SuzySettings
 import com.suzy.ai.ui.components.BiometricLockControls
 import com.suzy.ai.ui.components.GlassCard
+import com.suzy.ai.ui.components.sanitizeNumericPin
 import com.suzy.ai.ui.theme.NeonCyan
 import com.suzy.ai.ui.theme.NeonPink
 import com.suzy.ai.ui.theme.NeonPurple
@@ -503,9 +507,11 @@ fun OwnerVoiceIdScreen(
                     )
                     OutlinedTextField(
                         value = pinEdit,
-                        onValueChange = { pinEdit = it.filter { c -> c.isDigit() }.take(6) },
-                        label = { Text("Master PIN", fontSize = 11.sp) },
+                        onValueChange = { pinEdit = sanitizeNumericPin(it) },
+                        label = { Text("Master PIN (4–6 digits)", fontSize = 11.sp) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -519,12 +525,14 @@ fun OwnerVoiceIdScreen(
 
                 Button(
                     onClick = {
+                        val validPin = sanitizeNumericPin(pinEdit).let { if (it.length >= 4) it else "1234" }
+                        pinEdit = validPin
                         onUpdateSettings(
                             settings.copy(
                                 ownerName = ownerNameEdit.ifBlank { "Shahid" },
                                 ownerNickname = ownerTitleEdit.ifBlank { "Boss" },
                                 ownerPassphrase = passphraseEdit.ifBlank { "omega" },
-                                ownerPin = pinEdit.ifBlank { "1234" },
+                                ownerPin = validPin,
                                 ownerVoiceMatchThreshold = thresholdEdit
                             )
                         )
@@ -540,11 +548,16 @@ fun OwnerVoiceIdScreen(
                     appLockEnabled = settings.appLockEnabled,
                     fingerprintLockEnabled = settings.fingerprintLockEnabled,
                     ownerName = settings.ownerName,
-                    onLockSettingsChanged = { appLock, fpLock ->
+                    currentPin = settings.ownerPin,
+                    onLockSettingsChanged = { appLock, fpLock, newPin ->
+                        if (newPin != null) {
+                            pinEdit = newPin
+                        }
                         onUpdateSettings(
                             settings.copy(
                                 appLockEnabled = appLock,
-                                fingerprintLockEnabled = fpLock
+                                fingerprintLockEnabled = fpLock,
+                                ownerPin = newPin ?: settings.ownerPin
                             )
                         )
                     }

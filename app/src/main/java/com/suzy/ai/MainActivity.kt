@@ -187,7 +187,9 @@ class MainActivity : FragmentActivity() {
                     AppLockScreen(
                         expectedPin = settings.ownerPin,
                         ownerName = settings.ownerName,
+                        ownerPassphrase = settings.ownerPassphrase,
                         fingerprintEnabled = settings.fingerprintLockEnabled,
+                        onResetPin = { newPin -> vm.updateMasterPin(newPin) },
                         onUnlocked = { vm.unlockApp() }
                     )
                 } else if (pendingGate != null) {

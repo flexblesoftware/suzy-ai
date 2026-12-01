@@ -279,6 +279,14 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         _isAppLocked.value = true
     }
 
+    fun updateMasterPin(newPin: String) {
+        val clean = newPin.filter { it.isDigit() }.take(6)
+        if (clean.length !in 4..6) return
+        viewModelScope.launch {
+            repo.saveSettings(settings.value.copy(ownerPin = clean))
+        }
+    }
+
     @Volatile
     private var sessionGeneration: Long = 0L
 
