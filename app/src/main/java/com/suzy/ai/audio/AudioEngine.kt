@@ -681,11 +681,11 @@ class AudioEngine(
             playbackJob = scope.launch(Dispatchers.IO) {
                 for ((epoch, pcm) in ch) {
                     if (epoch != playbackEpoch) {
-                        queuedPlaybackBytes.addAndGet(-pcm.size.toLong()).coerceAtLeast(0L)
+                        if (queuedPlaybackBytes.addAndGet(-pcm.size.toLong()) < 0L) queuedPlaybackBytes.set(0L)
                         continue
                     }
                     writePcmToTrackBlocking(pcm)
-                    queuedPlaybackBytes.addAndGet(-pcm.size.toLong()).coerceAtLeast(0L)
+                    if (queuedPlaybackBytes.addAndGet(-pcm.size.toLong()) < 0L) queuedPlaybackBytes.set(0L)
                 }
             }
         }

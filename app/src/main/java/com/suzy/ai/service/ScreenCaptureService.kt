@@ -233,8 +233,8 @@ class ScreenCaptureService : Service() {
                 maxDim.toFloat() / physH.coerceAtLeast(1),
                 1.0f
             )
-            val capW = ((physW * scale).toInt() and 0xFFFFFFFE.toInt()).coerceAtLeast(320)
-            val capH = ((physH * scale).toInt() and 0xFFFFFFFE.toInt()).coerceAtLeast(320)
+            val capW = ((physW * scale).toInt() and (-2)).coerceAtLeast(320)
+            val capH = ((physH * scale).toInt() and (-2)).coerceAtLeast(320)
 
             val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
             imageReader = reader

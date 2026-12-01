@@ -561,15 +561,12 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                     )
                 } else {
                     liveClient?.sendReactionPrompt(
-                        "User ne abhi apni screen dekhne ko kaha hai. Screen par yeh elements dikh rahe hain:
-$screenDump
-Turant screen ko analyze karke clear aur fast jawab do!"
+                        "User ne abhi apni screen dekhne ko kaha hai. Screen par yeh elements dikh rahe hain:\n$screenDump\nTurant screen ko analyze karke clear aur fast jawab do!"
                     )
                 }
             } else if (askInChat) {
                 sendChatMessage(
-                    text = "Meri mobile screen par abhi kya dikh raha hai? Dhyaan se dekhkar batao.
-$screenDump",
+                    text = "Meri mobile screen par abhi kya dikh raha hai? Dhyaan se dekhkar batao.\n$screenDump",
                     imageBase64 = jpegB64,
                     attachmentLabel = if (jpegB64 != null) "Live Screen Capture" else "Live Screen UI Context"
                 )
