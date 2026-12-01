@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -77,7 +78,13 @@ fun GlassBackground(
                 )
             }
         }
-        content()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+        ) {
+            content()
+        }
         // Only draw in-app fallback border when system-wide overlay permission is NOT granted (prevents double borders!)
         if (isWatchingScreen && !hasSystemOverlay) {
             ScreenVisionNeonBorder()

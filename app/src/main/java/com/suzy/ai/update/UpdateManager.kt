@@ -7,12 +7,14 @@ import android.net.Uri
 import android.os.Environment
 import androidx.core.content.FileProvider
 import com.suzy.ai.BuildConfig
+import com.suzy.ai.data.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -39,7 +41,10 @@ class UpdateManager(
     private val _state = MutableStateFlow(UpdateState())
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
-    private val repoApiUrl = "https://api.github.com/repos/flexblesoftware/suzy-ai/releases/latest"
+    companion object {
+        private const val DEFAULT_REPO_OWNER = "flexblesoftware"
+        private const val DEFAULT_REPO_NAME = "suzy-ai"
+    }
 
     fun checkForUpdate(silent: Boolean = true) {
         scope.launch(Dispatchers.IO) {
@@ -47,9 +52,20 @@ class UpdateManager(
                 _state.value = _state.value.copy(isChecking = true, statusMessage = "Checking for updates...")
             }
             try {
+                val settings = runCatching { SettingsRepository(context).settingsFlow.first() }.getOrNull()
+                val ownerRaw = settings?.githubRepoOwner?.trim().orEmpty()
+                val repoRaw = settings?.githubRepoName?.trim().orEmpty()
+                val (owner, repo) = if (ownerRaw.isNotBlank() && repoRaw.isNotBlank()) {
+                    ownerRaw to repoRaw
+                } else {
+                    DEFAULT_REPO_OWNER to DEFAULT_REPO_NAME
+                }
+                val repoApiUrl = "https://api.github.com/repos/$owner/$repo/releases/latest"
+
                 val req = Request.Builder()
                     .url(repoApiUrl)
                     .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "SuzyAI-Android")
                     .build()
 
                 client.newCall(req).execute().use { resp ->
@@ -61,14 +77,14 @@ class UpdateManager(
                     }
                     val body = resp.body?.string() ?: return@launch
                     val json = JSONObject(body)
-                    val tag = json.optString("tag_name", "").removePrefix("v")
+                    val tag = json.optString("tag_name", "").trim().removePrefix("v").removePrefix("V")
                     val assets = json.optJSONArray("assets")
                     var apkUrl = ""
                     if (assets != null) {
                         for (i in 0 until assets.length()) {
                             val asset = assets.optJSONObject(i) ?: continue
                             val name = asset.optString("name", "")
-                            if (name.endsWith(".apk")) {
+                            if (name.endsWith(".apk", ignoreCase = true)) {
                                 apkUrl = asset.optString("browser_download_url", "")
                                 break
                             }
@@ -76,7 +92,7 @@ class UpdateManager(
                     }
 
                     val currentVer = BuildConfig.VERSION_NAME
-                    if (tag.isNotBlank() && apkUrl.isNotBlank() && isNewerVersion(tag, currentVer)) {
+                    if (tag.isNotBlank() && apkUrl.isNotBlank() && GitHubReleaseGate.isNewerVersion(tag, currentVer)) {
                         _state.value = UpdateState(
                             updateAvailable = true,
                             latestVersion = tag,
@@ -145,14 +161,27 @@ class UpdateManager(
                             }
                             DownloadManager.STATUS_SUCCESSFUL -> {
                                 active = false
-                                _state.value = _state.value.copy(
-                                    isDownloading = false,
-                                    progress = 1f,
-                                    isReadyToInstall = true,
-                                    downloadedFile = outFile,
-                                    statusMessage = "Download complete! Ready to install."
-                                )
-                                installApk(outFile)
+                                val verification = GitHubReleaseGate.verifyApkIntegrity(context, outFile)
+                                if (verification.isSuccess) {
+                                    _state.value = _state.value.copy(
+                                        isDownloading = false,
+                                        progress = 1f,
+                                        isReadyToInstall = true,
+                                        downloadedFile = outFile,
+                                        statusMessage = "Download complete! Ready to install."
+                                    )
+                                    installApk(outFile)
+                                } else {
+                                    if (outFile.exists()) outFile.delete()
+                                    val reason = verification.exceptionOrNull()?.message ?: "APK integrity check failed"
+                                    _state.value = _state.value.copy(
+                                        isDownloading = false,
+                                        progress = 0f,
+                                        isReadyToInstall = false,
+                                        downloadedFile = null,
+                                        statusMessage = "Update verification failed: $reason"
+                                    )
+                                }
                             }
                             DownloadManager.STATUS_FAILED -> {
                                 active = false
@@ -164,7 +193,7 @@ class UpdateManager(
                         }
                     }
                 }
-                delay(250)
+                if (active) delay(250)
             }
         }
     }
@@ -182,18 +211,5 @@ class UpdateManager(
 
     fun dismissDialog() {
         _state.value = _state.value.copy(updateAvailable = false)
-    }
-
-    private fun isNewerVersion(latest: String, current: String): Boolean {
-        val lParts = latest.split(".").mapNotNull { it.toIntOrNull() }
-        val cParts = current.split(".").mapNotNull { it.toIntOrNull() }
-        val maxLen = maxOf(lParts.size, cParts.size)
-        for (i in 0 until maxLen) {
-            val l = lParts.getOrElse(i) { 0 }
-            val c = cParts.getOrElse(i) { 0 }
-            if (l > c) return true
-            if (l < c) return false
-        }
-        return false
     }
 }

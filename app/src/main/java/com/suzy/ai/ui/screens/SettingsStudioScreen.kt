@@ -69,6 +69,7 @@ import com.suzy.ai.BuildConfig
 import com.suzy.ai.data.SuzyCatalog
 import com.suzy.ai.data.SuzySettings
 import androidx.compose.runtime.rememberCoroutineScope
+import com.suzy.ai.network.GeminiLiveClient
 import com.suzy.ai.network.OpenAiCompatChatClient
 import com.suzy.ai.network.WebSearchClient
 import com.suzy.ai.security.SecureKeyStore
@@ -111,6 +112,8 @@ fun SettingsScreen(
     var chatTestStatus by remember { mutableStateOf("") }
     var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
     var isTestingChat by remember { mutableStateOf(false) }
+    var liveTestStatus by remember { mutableStateOf("") }
+    var isTestingLive by remember { mutableStateOf(false) }
 
     BackHandler {
         if (activeSection != 0) activeSection = 0 else onBack()
@@ -301,6 +304,8 @@ fun SettingsScreen(
 
     val modelPresets = listOf(
         "Gemini 3.8 Live" to "models/gemini-3.8-live",
+        "Gemini 3.8 Thinking" to "models/gemini-3.8-live-extended-thinking",
+        "Gemini 3.1 Flash Live" to "models/gemini-3.1-flash-live-preview",
         "Gemini 2.5 Live" to "models/gemini-2.5-flash-native-audio-preview-12-2025",
         "Gemini 2.0 Live" to "models/gemini-2.0-flash-live-001"
     )
@@ -574,7 +579,14 @@ fun SettingsScreen(
                                 Text("Select Live Voice Model", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                                     modelPresets.forEach { (label, id) ->
-                                        FilterChip(selected = modelId.equals(id, true), onClick = { modelId = id }, label = { Text(label, fontSize = 11.sp) })
+                                        FilterChip(
+                                            selected = modelId.equals(id, true),
+                                            onClick = {
+                                                modelId = id
+                                                liveTestStatus = ""
+                                            },
+                                            label = { Text(label, fontSize = 11.sp) }
+                                        )
                                     }
                                 }
                                 OutlinedTextField(
@@ -584,6 +596,48 @@ fun SettingsScreen(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
+                                Button(
+                                    onClick = {
+                                        isTestingLive = true
+                                        liveTestStatus = "Testing Gemini Live handshake..."
+                                        val previewSettings = current.copy(
+                                            apiKey = apiKey,
+                                            backupApiKey = backupApiKey,
+                                            modelId = modelId,
+                                            voiceName = voiceName
+                                        )
+                                        scope.launch {
+                                            val res = GeminiLiveClient.testLiveHandshake(previewSettings)
+                                            isTestingLive = false
+                                            liveTestStatus = res.fold(
+                                                onSuccess = { "OK: $it" },
+                                                onFailure = { "Error: ${it.message}" }
+                                            )
+                                        }
+                                    },
+                                    enabled = !isTestingLive,
+                                    colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (isTestingLive) "TESTING HANDSHAKE..." else "TEST GEMINI LIVE HANDSHAKE",
+                                        color = Color.Black,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (liveTestStatus.isNotBlank()) {
+                                    Text(
+                                        text = liveTestStatus,
+                                        color = when {
+                                            liveTestStatus.startsWith("OK") -> Color(0xFF34D399)
+                                            isTestingLive || liveTestStatus.startsWith("Testing") -> NeonCyan
+                                            else -> Color(0xFFEF4444)
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         }
                     }

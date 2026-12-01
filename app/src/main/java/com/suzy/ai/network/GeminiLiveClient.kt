@@ -4,6 +4,8 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import com.suzy.ai.data.SuzySettings
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -12,7 +14,191 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+
+/**
+ * Pure-Kotlin Gemini Live (BidiGenerateContent) handshake protocol helpers.
+ * Intentionally free of android.* dependencies for direct JVM unit testing.
+ */
+object GeminiLiveProtocol {
+    data class HandshakeStage(
+        val stageIndex: Int,
+        val apiVersion: String,
+        val includeExtendedVad: Boolean,
+        val includeThinkingConfig: Boolean,
+        val includeTranscriptions: Boolean,
+        val includeTemperature: Boolean,
+        val includeTools: Boolean,
+        val label: String
+    )
+
+    val stages: List<HandshakeStage> = listOf(
+        HandshakeStage(
+            stageIndex = 0,
+            apiVersion = "v1beta",
+            includeExtendedVad = true,
+            includeThinkingConfig = true,
+            includeTranscriptions = true,
+            includeTemperature = true,
+            includeTools = true,
+            label = "v1beta full"
+        ),
+        HandshakeStage(
+            stageIndex = 1,
+            apiVersion = "v1beta",
+            includeExtendedVad = false,
+            includeThinkingConfig = false,
+            includeTranscriptions = true,
+            includeTemperature = false,
+            includeTools = true,
+            label = "v1beta core+transcriptions"
+        ),
+        HandshakeStage(
+            stageIndex = 2,
+            apiVersion = "v1alpha",
+            includeExtendedVad = false,
+            includeThinkingConfig = false,
+            includeTranscriptions = true,
+            includeTemperature = false,
+            includeTools = true,
+            label = "v1alpha core"
+        ),
+        HandshakeStage(
+            stageIndex = 3,
+            apiVersion = "v1beta",
+            includeExtendedVad = false,
+            includeThinkingConfig = false,
+            includeTranscriptions = false,
+            includeTemperature = false,
+            includeTools = true,
+            label = "v1beta minimal+tools"
+        ),
+        HandshakeStage(
+            stageIndex = 4,
+            apiVersion = "v1beta",
+            includeExtendedVad = false,
+            includeThinkingConfig = false,
+            includeTranscriptions = false,
+            includeTemperature = false,
+            includeTools = false,
+            label = "v1beta bare-voice"
+        )
+    )
+
+    fun normalizeModelId(rawModelId: String): String {
+        val clean = rawModelId.trim().ifBlank { "models/gemini-3.8-live" }
+        return if (clean.startsWith("models/")) clean else "models/$clean"
+    }
+
+    fun buildWsUrl(apiVersion: String, apiKey: String): String {
+        val ver = apiVersion.trim().ifBlank { "v1beta" }
+        return "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.$ver.GenerativeService.BidiGenerateContent?key=${apiKey.trim()}"
+    }
+
+    fun buildSetupPayloadJson(
+        modelName: String,
+        voiceName: String,
+        temperature: Float,
+        systemPrompt: String,
+        bargeInEnabled: Boolean,
+        stage: HandshakeStage,
+        toolDeclarations: JSONArray
+    ): JSONObject {
+        val cleanVoice = voiceName.trim().ifBlank { "Aoede" }
+        val safeTemp = if (temperature.isFinite()) temperature.toDouble().coerceIn(0.0, 2.0) else 0.88
+        return JSONObject().apply {
+            put("setup", JSONObject().apply {
+                put("model", modelName)
+                put("generationConfig", JSONObject().apply {
+                    put("responseModalities", JSONArray().put("AUDIO"))
+                    if (stage.includeTemperature) {
+                        put("temperature", safeTemp)
+                    }
+                    if (stage.includeThinkingConfig) {
+                        if (modelName.contains("3.8", ignoreCase = true) &&
+                            modelName.contains("extended-thinking", ignoreCase = true)
+                        ) {
+                            put("thinkingConfig", JSONObject().apply {
+                                put("thinkingLevel", "low")
+                                put("includeThoughts", false)
+                            })
+                        } else if (modelName.contains("2.5", ignoreCase = true)) {
+                            put("thinkingConfig", JSONObject().apply {
+                                put("thinkingBudget", 0)
+                            })
+                        }
+                    }
+                    put("speechConfig", JSONObject().apply {
+                        put("voiceConfig", JSONObject().apply {
+                            put("prebuiltVoiceConfig", JSONObject().apply {
+                                put("voiceName", cleanVoice)
+                            })
+                        })
+                    })
+                })
+                if (stage.includeExtendedVad) {
+                    put("realtimeInputConfig", JSONObject().apply {
+                        put("automaticActivityDetection", JSONObject().apply {
+                            put("disabled", false)
+                            put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
+                            put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                            put("prefixPaddingMs", 140)
+                            put("silenceDurationMs", 650)
+                        })
+                        put(
+                            "activityHandling",
+                            if (bargeInEnabled) "START_OF_ACTIVITY_INTERRUPTS" else "NO_INTERRUPTION"
+                        )
+                    })
+                }
+                if (stage.includeTranscriptions) {
+                    put("inputAudioTranscription", JSONObject())
+                    put("outputAudioTranscription", JSONObject())
+                }
+                put("systemInstruction", JSONObject().apply {
+                    put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+                })
+                if (stage.includeTools && toolDeclarations.length() > 0) {
+                    put("tools", JSONArray().put(JSONObject().apply {
+                        put("functionDeclarations", toolDeclarations)
+                    }))
+                }
+            })
+        }
+    }
+
+    fun isAuthOrQuotaFatal(reason: String): Boolean {
+        return reason.contains("API key not valid", ignoreCase = true) ||
+            reason.contains("API_KEY_INVALID", ignoreCase = true) ||
+            reason.contains("PERMISSION_DENIED", ignoreCase = true) ||
+            reason.contains("UNAUTHENTICATED", ignoreCase = true) ||
+            reason.contains("quota", ignoreCase = true) ||
+            reason.contains("billing", ignoreCase = true) ||
+            reason.contains("401") ||
+            reason.contains("403")
+    }
+
+    fun isRetryableSetupFailure(code: Int?, reason: String): Boolean {
+        if (code == 401 || code == 403 || isAuthOrQuotaFatal(reason)) return false
+        return code == 1007 ||
+            code == 1008 ||
+            reason.contains("1007") ||
+            reason.contains("1008") ||
+            reason.contains("invalid", ignoreCase = true) ||
+            reason.contains("not supported", ignoreCase = true) ||
+            reason.contains("not implemented", ignoreCase = true) ||
+            reason.contains("not found", ignoreCase = true) ||
+            reason.contains("unknown", ignoreCase = true) ||
+            reason.contains("Setup timeout", ignoreCase = true) ||
+            reason.contains("thinkingConfig", ignoreCase = true) ||
+            reason.contains("realtimeInputConfig", ignoreCase = true) ||
+            reason.contains("Transcription", ignoreCase = true)
+    }
+}
 
 class GeminiLiveClient(
     private val onConnected: () -> Unit,
@@ -24,7 +210,8 @@ class GeminiLiveClient(
     private val onTurnComplete: () -> Unit,
     private val onError: (String) -> Unit,
     private val onNetworkDrop: (String) -> Unit = {},
-    private val onClosed: () -> Unit
+    private val onClosed: () -> Unit,
+    private val onToolCallCancelled: (List<String>) -> Unit = {}
 ) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -33,6 +220,7 @@ class GeminiLiveClient(
         .build()
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val stateLock = Any()
 
     @Volatile
     private var webSocket: WebSocket? = null
@@ -41,7 +229,10 @@ class GeminiLiveClient(
     private var setupCompleted = false
 
     @Volatile
-    private var currentTier = 0
+    private var currentStageIndex = 0
+
+    @Volatile
+    private var connectToken = 0L
 
     @Volatile
     private var lastSettings: SuzySettings? = null
@@ -54,64 +245,90 @@ class GeminiLiveClient(
 
     private var setupWatchdog: Runnable? = null
 
-    private fun resolveTierConfig(baseModelId: String, tier: Int): Pair<String, Boolean> {
-        val clean = baseModelId.trim().ifBlank { "models/gemini-2.5-flash-native-audio-preview-12-2025" }
-        val normalized = if (clean.startsWith("models/")) clean else "models/$clean"
-        return when (tier) {
-            0 -> normalized to true
-            99 -> normalized to false
-            1 -> "models/gemini-2.5-flash-native-audio-preview-12-2025" to true
-            2 -> "models/gemini-2.5-flash-native-audio-preview-12-2025" to false
-            else -> "models/gemini-2.0-flash-live-001" to false
+    private val pendingToolCalls = ConcurrentHashMap<String, Long>()
+    private val cancelledToolCallIds: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet())
+
+    fun isToolExecutionGateActive(): Boolean {
+        if (pendingToolCalls.isEmpty()) return false
+        val now = System.currentTimeMillis()
+        pendingToolCalls.entries.forEach { (id, startedAt) ->
+            if (now - startedAt > 15_000L) {
+                pendingToolCalls.remove(id, startedAt)
+            }
         }
+        return pendingToolCalls.isNotEmpty()
     }
 
-    fun connect(settings: SuzySettings, tier: Int = 0) {
+    fun connect(settings: SuzySettings, stageIndex: Int = 0) {
         cancelWatchdog()
-        isManualDisconnect = false
+        val stage = GeminiLiveProtocol.stages.getOrElse(stageIndex) { GeminiLiveProtocol.stages.last() }
+        val targetModel = GeminiLiveProtocol.normalizeModelId(settings.modelId)
+        val myToken: Long
+        synchronized(stateLock) {
+            isManualDisconnect = false
+            setupCompleted = false
+            currentStageIndex = stage.stageIndex
+            lastSettings = settings
+            activeModelUsed = targetModel
+            myToken = ++connectToken
+        }
+        pendingToolCalls.clear()
+        cancelledToolCallIds.clear()
         try { webSocket?.close(1000, "Switching") } catch (_: Exception) {}
         webSocket = null
-        setupCompleted = false
-        currentTier = tier
-        lastSettings = settings
-
-        val (targetModel, useExtendedConfig) = resolveTierConfig(settings.modelId, tier)
-        activeModelUsed = targetModel
 
         val apiKey = settings.apiKey.trim()
-        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
+        val url = GeminiLiveProtocol.buildWsUrl(stage.apiVersion, apiKey)
         val request = Request.Builder().url(url).build()
 
-        // 7-second watchdog: if Google server silently hangs on an invalid model (like 3.8-live), auto-fallback!
         val watchdog = Runnable {
-            if (!setupCompleted && !isManualDisconnect) {
-                tryNextFallbackOrError("Setup timeout on $targetModel")
+            if (myToken == connectToken && !setupCompleted && !isManualDisconnect) {
+                advanceStageOrError(myToken, null, "Setup timeout on $targetModel (${stage.label})")
             }
         }
         setupWatchdog = watchdog
-        mainHandler.postDelayed(watchdog, 10000L)
+        mainHandler.postDelayed(watchdog, 8000L)
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                sendSetupPayload(webSocket, settings, targetModel, useExtendedConfig)
+                if (myToken != connectToken || isManualDisconnect) return
+                sendSetupPayload(webSocket, settings, targetModel, stage)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                handleServerJson(text)
+                if (myToken != connectToken) return
+                handleServerJson(text, myToken)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                handleServerJson(bytes.utf8())
+                if (myToken != connectToken) return
+                handleServerJson(bytes.utf8(), myToken)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                if (myToken != connectToken) return
                 cancelWatchdog()
                 try { webSocket.close(1000, null) } catch (_: Exception) {}
-                if (!isManualDisconnect && code != 1000) {
-                    val detail = reason.ifBlank { "Server closed with code $code" }
-                    if (code == 1007 || code == 1008 || detail.contains("not found", true) || detail.contains("invalid", true) || detail.contains("not supported", true)) {
-                        tryNextFallbackOrError("Gemini ($code): $detail")
-                    } else if (setupCompleted && (code == 1001 || code == 1006 || code == 1011 || code == 1012)) {
+                if (isManualDisconnect) return
+                val detail = reason.ifBlank { "Server closed with code $code" }
+                if (!setupCompleted) {
+                    if (GeminiLiveProtocol.isRetryableSetupFailure(code, detail)) {
+                        advanceStageOrError(myToken, code, "Gemini ($code): $detail")
+                    } else {
+                        val shouldError = synchronized(stateLock) {
+                            if (myToken == connectToken && !setupCompleted && !isManualDisconnect) {
+                                connectToken++
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (shouldError) {
+                            onError("Gemini Closed ($code): $detail")
+                        }
+                    }
+                } else if (code != 1000) {
+                    if (code == 1001 || code == 1006 || code == 1011 || code == 1012 || code == 1013) {
                         onNetworkDrop("Connection interrupted ($code)")
                     } else {
                         onError("Gemini Closed ($code): $detail")
@@ -120,40 +337,75 @@ class GeminiLiveClient(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (myToken != connectToken) return
                 cancelWatchdog()
                 if (isManualDisconnect) return
-                val msg = t.message ?: response?.message ?: "WebSocket connection failed"
+                val httpCode = response?.code
+                val baseMsg = t.message?.takeIf { it.isNotBlank() }
+                    ?: response?.message?.takeIf { it.isNotBlank() }
+                    ?: "WebSocket connection failed"
+                val msg = if (httpCode != null && !baseMsg.contains(httpCode.toString())) {
+                    "HTTP $httpCode: $baseMsg"
+                } else {
+                    baseMsg
+                }
                 if (!setupCompleted) {
-                    tryNextFallbackOrError(msg)
+                    if (GeminiLiveProtocol.isRetryableSetupFailure(httpCode, msg)) {
+                        advanceStageOrError(myToken, httpCode, msg)
+                    } else {
+                        val shouldError = synchronized(stateLock) {
+                            if (myToken == connectToken && !setupCompleted && !isManualDisconnect) {
+                                connectToken++
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (shouldError) {
+                            val modelUsed = activeModelUsed.ifBlank { "selected model" }
+                            onError("Live Voice handshake failed on '$modelUsed' ($msg)")
+                        }
+                    }
                 } else {
                     onNetworkDrop(msg)
                 }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (myToken != connectToken) return
                 cancelWatchdog()
-                if (isManualDisconnect) {
-                    onClosed()
-                    return
-                }
-                if (code == 1000) {
+                if (isManualDisconnect || code == 1000) {
                     onClosed()
                 }
             }
         })
     }
 
-    private fun tryNextFallbackOrError(reason: String) {
+    private fun advanceStageOrError(expectedToken: Long, code: Int?, reason: String) {
         cancelWatchdog()
-        val s = lastSettings
-        // If Google rejected an optional extended config field (e.g. thinkingConfig) on the user's selected model,
-        // retry ONCE on the EXACT SAME model with clean core config (zero model substitution!)
-        if (currentTier == 0 && s != null && (reason.contains("thinkingConfig", ignoreCase = true) || reason.contains("Invalid JSON", ignoreCase = true) || reason.contains("1007"))) {
-            connect(s, tier = 99)
+        val nextAction: Pair<SuzySettings, Int>? = synchronized(stateLock) {
+            if (expectedToken != connectToken || setupCompleted || isManualDisconnect) {
+                return
+            }
+            val s = lastSettings
+            val nextStageIndex = currentStageIndex + 1
+            if (s != null &&
+                nextStageIndex < GeminiLiveProtocol.stages.size &&
+                GeminiLiveProtocol.isRetryableSetupFailure(code, reason)
+            ) {
+                connectToken++
+                s to nextStageIndex
+            } else {
+                connectToken++
+                null
+            }
+        }
+        if (nextAction != null) {
+            connect(nextAction.first, stageIndex = nextAction.second)
             return
         }
-        val modelUsed = activeModelUsed.ifBlank { "selected model" }
-        onError("Live Voice handshake failed on '$modelUsed' ($reason). Check your Gemini API key or select models/gemini-2.5-flash-native-audio-preview-12-2025 in Settings > 2. Gemini Live Voice Studio.")
+        val modelUsed = activeModelUsed.ifBlank { GeminiLiveProtocol.normalizeModelId(lastSettings?.modelId ?: "") }
+        onError("Live Voice handshake failed on '$modelUsed' ($reason). Check your Gemini API key or selected Live model in Settings > 2. Gemini Live Voice Studio.")
     }
 
     private fun cancelWatchdog() {
@@ -161,7 +413,12 @@ class GeminiLiveClient(
         setupWatchdog = null
     }
 
-    private fun sendSetupPayload(ws: WebSocket, settings: SuzySettings, modelName: String, useExtendedConfig: Boolean) {
+    private fun sendSetupPayload(
+        ws: WebSocket,
+        settings: SuzySettings,
+        modelName: String,
+        stage: GeminiLiveProtocol.HandshakeStage
+    ) {
         val strictExecutionDirective = "\n\n[LIVE CALL VISION, CAMERA & TOOL PROTOCOL]:\n" +
             "- LIVE VISUAL STREAMING: When the user shares their phone screen or turns on their live camera, you receive continuous real-time JPEG frames via realtimeInput.video (~1 FPS).\n" +
             "- Look directly at the latest visual frame immediately when the user asks what is on screen or in front of the camera. Answer fast, accurately, and naturally — NEVER say 'I cannot see your screen' or 'send a screenshot' when frames are arriving.\n" +
@@ -171,49 +428,15 @@ class GeminiLiveClient(
             "- Never pretend a tool succeeded without calling it. Keep voice replies crisp, warm, and conversational.\n" +
             "- ZERO REPETITION RULE: Speak your answer ONCE cleanly and stop immediately. Never repeat the same sentence twice, never re-greet mid-call, and never answer your own question."
 
-        val setupJson = JSONObject().apply {
-            put("setup", JSONObject().apply {
-                put("model", modelName)
-                put("generationConfig", JSONObject().apply {
-                    put("responseModalities", JSONArray().put("AUDIO"))
-                    put("temperature", settings.temperature.toDouble())
-                    if (useExtendedConfig && modelName.contains("2.5", ignoreCase = true)) {
-                        put("thinkingConfig", JSONObject().apply {
-                            put("thinkingBudget", 0)
-                        })
-                    }
-                    put("speechConfig", JSONObject().apply {
-                        put("voiceConfig", JSONObject().apply {
-                            put("prebuiltVoiceConfig", JSONObject().apply {
-                                put("voiceName", settings.voiceName)
-                            })
-                        })
-                    })
-                })
-                if (useExtendedConfig) {
-                    put("realtimeInputConfig", JSONObject().apply {
-                        put("automaticActivityDetection", JSONObject().apply {
-                            put("disabled", false)
-                            put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                            put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                            put("prefixPaddingMs", 140)
-                            put("silenceDurationMs", 650)
-                        })
-                        put("activityHandling", if (settings.bargeInEnabled) "START_OF_ACTIVITY_INTERRUPTS" else "NO_INTERRUPTION")
-                    })
-                }
-                if (currentTier <= 2 || currentTier == 99) {
-                    put("inputAudioTranscription", JSONObject())
-                    put("outputAudioTranscription", JSONObject())
-                }
-                put("systemInstruction", JSONObject().apply {
-                    put("parts", JSONArray().put(JSONObject().put("text", settings.systemPrompt + strictExecutionDirective)))
-                })
-                put("tools", JSONArray().put(JSONObject().apply {
-                    put("functionDeclarations", buildToolDeclarations())
-                }))
-            })
-        }
+        val setupJson = GeminiLiveProtocol.buildSetupPayloadJson(
+            modelName = modelName,
+            voiceName = settings.voiceName,
+            temperature = settings.temperature,
+            systemPrompt = settings.systemPrompt + strictExecutionDirective,
+            bargeInEnabled = settings.bargeInEnabled,
+            stage = stage,
+            toolDeclarations = buildToolDeclarations()
+        )
 
         ws.send(setupJson.toString())
     }
@@ -449,40 +672,87 @@ class GeminiLiveClient(
         }
     }
 
-    private fun handleServerJson(raw: String) {
+    private fun handleServerJson(raw: String, expectedToken: Long) {
+        if (expectedToken != connectToken) return
         try {
             val root = JSONObject(raw)
 
             if (root.has("error")) {
                 val errObj = root.optJSONObject("error")
-                val errMsg = errObj?.optString("message").orEmpty().ifBlank { root.optString("error") }
+                val errStatus = errObj?.optString("status").orEmpty()
+                val errCode = errObj?.optInt("code")?.takeIf { it != 0 }
+                val rawErrMsg = errObj?.optString("message").orEmpty().ifBlank { root.optString("error") }
+                val errMsg = if (errStatus.isNotBlank() && !rawErrMsg.contains(errStatus, ignoreCase = true)) {
+                    "$errStatus: $rawErrMsg"
+                } else {
+                    rawErrMsg
+                }
                 if (!setupCompleted) {
-                    tryNextFallbackOrError("Gemini API Error: $errMsg")
+                    advanceStageOrError(expectedToken, errCode, "Gemini API Error: $errMsg")
                 } else {
                     onError("Gemini API Error: $errMsg")
                 }
                 return
             }
 
-            if (root.has("setupComplete") && !setupCompleted) {
-                cancelWatchdog()
-                setupCompleted = true
-                onConnected()
+            if (root.has("setupComplete")) {
+                val shouldNotify = synchronized(stateLock) {
+                    if (expectedToken == connectToken && !setupCompleted && !isManualDisconnect) {
+                        setupCompleted = true
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (shouldNotify) {
+                    cancelWatchdog()
+                    onConnected()
+                }
                 return
+            }
+
+            if (root.has("goAway")) {
+                onNetworkDrop("Gemini server rotation (goAway)")
+                return
+            }
+
+            val toolCancel = root.optJSONObject("toolCallCancellation")
+            if (toolCancel != null) {
+                val idsArr = toolCancel.optJSONArray("ids")
+                val cancelledIds = mutableListOf<String>()
+                if (idsArr != null) {
+                    for (i in 0 until idsArr.length()) {
+                        val cid = idsArr.optString(i)
+                        if (cid.isNotBlank()) {
+                            pendingToolCalls.remove(cid)
+                            cancelledToolCallIds.add(cid)
+                            cancelledIds.add(cid)
+                        }
+                    }
+                }
+                if (cancelledIds.isNotEmpty()) {
+                    onToolCallCancelled(cancelledIds)
+                }
             }
 
             val toolCall = root.optJSONObject("toolCall")
             if (toolCall != null) {
                 val calls = toolCall.optJSONArray("functionCalls")
                 if (calls != null) {
+                    val parsedCalls = mutableListOf<Triple<String, String, JSONObject>>()
+                    val now = System.currentTimeMillis()
                     for (i in 0 until calls.length()) {
                         val call = calls.optJSONObject(i) ?: continue
                         val id = call.optString("id")
                         val name = call.optString("name")
                         val args = call.optJSONObject("args") ?: JSONObject()
                         if (name.isNotBlank()) {
-                            onToolCall(id, name, args)
+                            pendingToolCalls[id] = now
+                            parsedCalls.add(Triple(id, name, args))
                         }
+                    }
+                    for ((id, name, args) in parsedCalls) {
+                        onToolCall(id, name, args)
                     }
                 }
             }
@@ -535,7 +805,7 @@ class GeminiLiveClient(
 
     fun sendImageFrame(jpegBase64: String) {
         val ws = webSocket ?: return
-        if (!setupCompleted || jpegBase64.isBlank()) return
+        if (!setupCompleted || jpegBase64.isBlank() || isToolExecutionGateActive()) return
         val msg = JSONObject().apply {
             put("realtimeInput", JSONObject().apply {
                 put("video", JSONObject().apply {
@@ -573,7 +843,7 @@ class GeminiLiveClient(
 
     fun sendPcmAudio(pcmBytes: ByteArray) {
         val ws = webSocket ?: return
-        if (!setupCompleted || pcmBytes.isEmpty()) return
+        if (!setupCompleted || pcmBytes.isEmpty() || isToolExecutionGateActive()) return
         val b64 = Base64.encodeToString(pcmBytes, Base64.NO_WRAP)
         val msg = JSONObject().apply {
             put("realtimeInput", JSONObject().apply {
@@ -588,7 +858,7 @@ class GeminiLiveClient(
 
     fun sendAudioStreamEnd() {
         val ws = webSocket ?: return
-        if (!setupCompleted) return
+        if (!setupCompleted || isToolExecutionGateActive()) return
         val msg = JSONObject().apply {
             put("realtimeInput", JSONObject().apply {
                 put("audioStreamEnd", true)
@@ -613,7 +883,10 @@ class GeminiLiveClient(
     }
 
     fun sendToolResponse(callId: String, name: String, result: String) {
+        pendingToolCalls.remove(callId)
+        if (cancelledToolCallIds.remove(callId)) return
         val ws = webSocket ?: return
+        if (!setupCompleted) return
         val msg = JSONObject().apply {
             put("toolResponse", JSONObject().apply {
                 put("functionResponses", JSONArray().put(JSONObject().apply {
@@ -630,6 +903,8 @@ class GeminiLiveClient(
         isManualDisconnect = true
         cancelWatchdog()
         setupCompleted = false
+        pendingToolCalls.clear()
+        cancelledToolCallIds.clear()
         try {
             webSocket?.close(1000, "Session closed")
             webSocket?.cancel()
@@ -640,6 +915,61 @@ class GeminiLiveClient(
             client.dispatcher.cancelAll()
             client.connectionPool.evictAll()
         } catch (_: Exception) {
+        }
+    }
+
+    companion object {
+        suspend fun testLiveHandshake(settings: SuzySettings): Result<String> {
+            val activeKey = settings.apiKey.ifBlank { settings.backupApiKey }.trim()
+            if (activeKey.isBlank()) {
+                return Result.failure(IllegalArgumentException("Gemini Live API key is missing"))
+            }
+            val targetModel = GeminiLiveProtocol.normalizeModelId(settings.modelId)
+            val effectiveSettings = settings.copy(apiKey = activeKey, modelId = targetModel)
+
+            var testClient: GeminiLiveClient? = null
+            return try {
+                val result = withTimeoutOrNull(20000L) {
+                    suspendCancellableCoroutine<Result<String>> { cont ->
+                        val completed = AtomicBoolean(false)
+                        val client = GeminiLiveClient(
+                            onConnected = {
+                                if (completed.compareAndSet(false, true) && cont.isActive) {
+                                    cont.resume(Result.success("Connected on $targetModel"))
+                                }
+                            },
+                            onAudioOutput = {},
+                            onTextOutput = {},
+                            onToolCall = { _, _, _ -> },
+                            onInterrupted = {},
+                            onTurnComplete = {},
+                            onError = { err ->
+                                if (completed.compareAndSet(false, true) && cont.isActive) {
+                                    cont.resume(Result.failure(IllegalStateException(err)))
+                                }
+                            },
+                            onNetworkDrop = { drop ->
+                                if (completed.compareAndSet(false, true) && cont.isActive) {
+                                    cont.resume(Result.failure(IllegalStateException(drop)))
+                                }
+                            },
+                            onClosed = {
+                                if (completed.compareAndSet(false, true) && cont.isActive) {
+                                    cont.resume(Result.failure(IllegalStateException("Connection closed before setup completed")))
+                                }
+                            }
+                        )
+                        testClient = client
+                        cont.invokeOnCancellation {
+                            client.disconnect()
+                        }
+                        client.connect(effectiveSettings)
+                    }
+                }
+                result ?: Result.failure(IllegalStateException("Handshake timed out after 20s on $targetModel"))
+            } finally {
+                testClient?.disconnect()
+            }
         }
     }
 }
