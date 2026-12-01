@@ -113,6 +113,7 @@ fun HubAndModulesScreen(
     onDeleteRule: (String) -> Unit = {},
     onToggleRule: (String) -> Unit = {},
     onToggleScreenVision: () -> Unit = {},
+    onToggleFloatingOrb: () -> Unit = {},
     onAnalyzeScreenNow: () -> Unit = {},
     onToggleFlashlight: () -> Unit = {},
     onPrepareMicForVoiceprint: (Boolean) -> Unit = {},
@@ -230,6 +231,20 @@ fun HubAndModulesScreen(
                                     Spacer(Modifier.width(4.dp))
                                     Text("SCAN SCREEN", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                 }
+                            }
+                            Button(
+                                onClick = onToggleFloatingOrb,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (uiState.isFloatingOrbActive) Color(0xFF34D399) else NeonPink
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (uiState.isFloatingOrbActive) "FLOATING MINI-ORB: ON (DISPLAY OVER APPS)" else "ENABLE FLOATING MINI-ORB (DISPLAY OVER APPS)",
+                                    color = if (uiState.isFloatingOrbActive) Color.Black else Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 Button(

@@ -10,6 +10,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -212,8 +213,14 @@ class FloatingOrbOverlayService : Service() {
         val notif = buildNotification()
         try {
             if (Build.VERSION.SDK_INT >= 34) {
-                // ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE = 0x40000000
-                startForeground(NOTIF_ID, notif, 0x40000000)
+                try {
+                    // ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE = 0x40000000
+                    startForeground(NOTIF_ID, notif, 0x40000000)
+                } catch (_: Exception) {
+                    startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else {
                 startForeground(NOTIF_ID, notif)
             }

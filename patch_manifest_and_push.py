@@ -24,6 +24,7 @@ if os.path.exists(manifest_path):
         '<uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />',
         '<uses-permission android:name="android.permission.WAKE_LOCK" />',
         '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />',
+        '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />',
         '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />',
         '<uses-permission android:name="com.android.alarm.permission.SET_ALARM" />',
     ]
@@ -67,7 +68,17 @@ if os.path.exists(manifest_path):
     if "ScreenCaptureService" not in xml:
         xml = xml.replace('</application>', f'{screen_capture_block}    </application>', 1)
 
-    floating_orb_block = '''
+    compile_sdk = 34
+    for gradle_file in ("app/build.gradle.kts", "app/build.gradle"):
+        if os.path.exists(gradle_file):
+            gtxt = open(gradle_file, "r", encoding="utf-8").read()
+            m_sdk = re.search(r'compileSdk\s*(?:=)?\s*(\d+)', gtxt)
+            if m_sdk:
+                compile_sdk = int(m_sdk.group(1))
+                break
+
+    if compile_sdk >= 34:
+        floating_orb_block = '''
         <service
             android:name=".service.FloatingOrbOverlayService"
             android:exported="false"
@@ -77,8 +88,21 @@ if os.path.exists(manifest_path):
                 android:value="Always-Alive Floating AI Assistant Overlay" />
         </service>
 '''
-    if "FloatingOrbOverlayService" not in xml:
-        xml = xml.replace('</application>', f'{floating_orb_block}    </application>', 1)
+    else:
+        floating_orb_block = '''
+        <service
+            android:name=".service.FloatingOrbOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+'''
+
+    # Remove any older FloatingOrbOverlayService declaration so re-runs stay clean & SDK-compatible
+    xml = re.sub(
+        r'\s*<service[^>]*android:name="\.service\.FloatingOrbOverlayService"[\s\S]*?(?:/>|</service>)',
+        '',
+        xml
+    )
+    xml = xml.replace('</application>', f'{floating_orb_block}    </application>', 1)
 
     queries_block = '''
     <queries>
