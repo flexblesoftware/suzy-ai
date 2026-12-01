@@ -509,8 +509,9 @@ class SuzyTools(private val context: Context) {
                 SuzyAccessibilityService.autoClickSequence(
                     keywords = listOf("Install", "Update"),
                     labelForLog = "Play Store Install $clean",
-                    maxAttempts = 8,
-                    intervalMs = 950L
+                    maxAttempts = 5,
+                    intervalMs = 950L,
+                    expectedPackageKeyword = "vending"
                 )
                 "Play Store par '$clean' khol kar Install trigger kar diya gaya hai"
             } else {
@@ -576,8 +577,9 @@ class SuzyTools(private val context: Context) {
                 SuzyAccessibilityService.autoClickSequence(
                     keywords = listOf("OK", "Uninstall"),
                     labelForLog = "Uninstall $label",
-                    maxAttempts = 6,
-                    intervalMs = 750L
+                    maxAttempts = 4,
+                    intervalMs = 750L,
+                    expectedPackageKeyword = "packageinstaller"
                 )
                 "'$label' uninstall karne ka command & confirmation trigger kar diya gaya hai"
             } else {

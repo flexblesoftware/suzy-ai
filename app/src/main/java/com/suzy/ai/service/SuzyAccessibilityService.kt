@@ -259,30 +259,42 @@ class SuzyAccessibilityService : AccessibilityService() {
             return true
         }
 
-        fun autoClickSequence(keywords: List<String>, labelForLog: String, maxAttempts: Int = 5, intervalMs: Long = 900L): Boolean {
+        private val sharedHandler = Handler(Looper.getMainLooper())
+
+        fun cancelPendingAutoClicks() {
+            sharedHandler.removeCallbacksAndMessages(null)
+        }
+
+        fun autoClickSequence(
+            keywords: List<String>,
+            labelForLog: String,
+            maxAttempts: Int = 4,
+            intervalMs: Long = 900L,
+            expectedPackageKeyword: String? = null
+        ): Boolean {
             val svc = instance ?: return false
-            val handler = Handler(Looper.getMainLooper())
+            cancelPendingAutoClicks()
 
             fun attempt(step: Int) {
                 if (step >= maxAttempts) return
                 if (svc.isProtectedBankingAppActive()) return
                 val root = svc.rootInActiveWindow
-                var clicked = false
                 if (root != null) {
+                    val pkg = root.packageName?.toString().orEmpty()
+                    if (!expectedPackageKeyword.isNullOrBlank() && !pkg.contains(expectedPackageKeyword, ignoreCase = true)) {
+                        return
+                    }
                     for (kw in keywords) {
-                        if (svc.findAndClickRecursive(root, kw)) {
-                            clicked = true
+                        if (svc.findAndClickRecursive(root, kw, exactOnly = true)) {
                             lastExecutedAccessibilityAction = "$labelForLog ($kw)"
-                            break
+                            return
                         }
                     }
                 }
-                if (!clicked) {
-                    handler.postDelayed({ attempt(step + 1) }, intervalMs)
-                }
+                sharedHandler.postDelayed({ attempt(step + 1) }, intervalMs)
             }
 
-            handler.postDelayed({ attempt(0) }, 1100L)
+            sharedHandler.postDelayed({ attempt(0) }, 1100L)
             return true
         }
 
@@ -393,19 +405,26 @@ class SuzyAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun findAndClickRecursive(node: AccessibilityNodeInfo?, keyword: String): Boolean {
-        if (node == null) return false
-        val text = node.text?.toString().orEmpty()
-        val desc = node.contentDescription?.toString().orEmpty()
+    private fun findAndClickRecursive(node: AccessibilityNodeInfo?, keyword: String, exactOnly: Boolean = false): Boolean {
+        if (node == null || !node.isVisibleToUser || !node.isEnabled) return false
+        val text = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
 
-        if (text.contains(keyword, ignoreCase = true) || desc.contains(keyword, ignoreCase = true)) {
-            if (node.isClickable) {
+        val matched = if (exactOnly) {
+            text.equals(keyword, ignoreCase = true) || desc.equals(keyword, ignoreCase = true)
+        } else {
+            text.equals(keyword, ignoreCase = true) || desc.equals(keyword, ignoreCase = true) ||
+                (keyword.length >= 3 && (text.contains(keyword, ignoreCase = true) || desc.contains(keyword, ignoreCase = true)))
+        }
+
+        if (matched) {
+            if (node.isClickable && node.isEnabled && node.isVisibleToUser) {
                 return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             }
             var parent = node.parent
             var depth = 0
-            while (parent != null && depth < 5) {
-                if (parent.isClickable) {
+            while (parent != null && depth < 3) {
+                if (parent.isClickable && parent.isEnabled && parent.isVisibleToUser) {
                     return parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 }
                 parent = parent.parent
@@ -414,7 +433,7 @@ class SuzyAccessibilityService : AccessibilityService() {
         }
 
         for (i in 0 until node.childCount) {
-            if (findAndClickRecursive(node.getChild(i), keyword)) {
+            if (findAndClickRecursive(node.getChild(i), keyword, exactOnly)) {
                 return true
             }
         }

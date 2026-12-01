@@ -251,7 +251,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             }
         } else {
             // ONLY resume wake-word mic when Suzy is in foreground, permission is granted, and no other mic flow is active
-            if (hasMicrophonePermission() && settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled && (isAppInForeground || settings.value.backgroundKeepAliveEnabled) && !isRecordingVoiceprint && !isChatDictating && !isSessionActive()) {
+            if (hasMicrophonePermission() && settings.value.backgroundGuardEnabled && settings.value.wakeWordEnabled && isAppInForeground && !isRecordingVoiceprint && !isChatDictating && !isSessionActive()) {
                 CallAnnouncerService.startGuard(appContext)
                 refreshGuardAndPermissions()
                 _uiState.update {
@@ -1077,8 +1077,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             val showBubble = s.floatingOrbEnabled && canOverlay
             FloatingOrbOverlayService.startKeepAlive(appContext, showBubbleNow = showBubble)
         }
-        if (!isSessionActive() && !isRecordingVoiceprint && !isChatDictating && hasMicrophonePermission() && s.backgroundGuardEnabled && s.wakeWordEnabled && s.backgroundKeepAliveEnabled) {
-            CallAnnouncerService.startGuard(appContext)
+        if (!isSessionActive()) {
+            CallAnnouncerService.stopGuard(appContext)
+            audioEngine.abandonAudioFocus()
         }
         _uiState.update {
             it.copy(
@@ -1182,7 +1183,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         externalMicGuard.enabled = settings.value.externalMicCoexistenceEnabled
         val hasMic = hasMicrophonePermission()
         val allowMic = hasMic && enabled && settings.value.wakeWordEnabled &&
-            (isAppInForeground || settings.value.backgroundKeepAliveEnabled) &&
+            isAppInForeground &&
             !externalMicGuard.isYieldedToExternalApp && !isRecordingVoiceprint && !isChatDictating && !isSessionActive()
         if (allowMic) {
             CallAnnouncerService.startGuard(appContext)

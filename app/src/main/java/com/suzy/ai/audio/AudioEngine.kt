@@ -788,7 +788,7 @@ class AudioEngine(
                             } else {
                                 silentFramesSinceVoice++
                                 // Only mark UI "Thinking..." after a full ~2.2s (55 frames) real pause following genuine speech
-                                if (!pauseCallbackFiredForUtterance && silentFramesSinceVoice >= 55) {
+                                if (!pauseCallbackFiredForUtterance && silentFramesSinceVoice >= 28) {
                                     pauseCallbackFiredForUtterance = true
                                     isUplinkOpenForUtterance = false
                                     isUserSpeakingNow = false
@@ -881,7 +881,7 @@ class AudioEngine(
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
-            val bufSize = max(minBuf * 4, 24576)
+            val bufSize = max(minBuf * 3, 16384)
             return try {
                 val attrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
