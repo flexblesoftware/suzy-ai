@@ -1,13 +1,13 @@
-# Implementation Status — Suzy AI v14.0 (Natural Female Personality & Human-Like Voice Upgrade)
+# Implementation Status — Suzy AI v14.1 (Zero-Loopback Echo Cancellation & Turn-Taking Fix)
 
-- **Natural Female Personality Engine (`SuzyPersonalityEngine.kt` + `SuzyCatalog.kt`):**
-  - Balanced, warm, caring, playful, expressive female companion persona in Hinglish/Hindi/English with natural fillers and strict anti-robotic conversational rules.
-- **Emotion & Mood Engine (`SuzyEmotionEngine.kt`):**
-  - Context-aware soft emotion detection across 11 states (`Happy`, `Sad`, `Angry`, `Frustrated`, `Excited`, `Lonely`, `Tired`, `Joking`, `Serious`, `Relaxed`, `Affectionate`) using conversation context and live voice energy without assuming absolute certainty.
-- **Natural Real-Time Voice Calling (`GeminiLiveClient.kt` + `AudioEngine.kt` + `SuzyViewModel.kt`):**
-  - Calibrated natural turn-taking (`silenceDurationMs = 760`, `END_SENSITIVITY_LOW`, `prefixPaddingMs = 160`) to allow natural pauses without cutting the user off.
-  - Added `THINKING` and `RECONNECTING` states, fast local barge-in, calm silence recovery, and exponential-backoff reconnection preserving recent call context without repeating Suzy's previous response.
-- **Personality Studio (`SettingsRepository.kt` + `SettingsStudioScreen.kt`):**
-  - Added optional controls for Voice Style, Conversation Style, Speaking Speed, Expressiveness, Playfulness, Humor, and Affection Level with natural out-of-the-box defaults.
-- **Voice Call UI (`SuzyOrb.kt` + `HomeScreen.kt`):**
-  - Distinct Listening / Thinking / Speaking / Reconnecting orb states + real-time animated `LiveVoiceWaveform` audio visualizer + subtle vibe indicator.
+- **Hardware DSP & Proper Voice Routing (`AudioEngine.kt`):**
+  - Enforces `AudioManager.MODE_IN_COMMUNICATION` BEFORE instantiating `AudioRecord` (`VOICE_COMMUNICATION`) and `AudioTrack` (`USAGE_VOICE_COMMUNICATION` / `CONTENT_TYPE_SPEECH`).
+  - Explicitly attaches and verifies `AcousticEchoCanceler` (AEC), `NoiseSuppressor` (NS), and `AutomaticGainControl` (AGC).
+  - Auto-detects wired/USB/Bluetooth headsets vs. earpiece vs. built-in speakerphone (`configureVoiceCommunicationRouting`).
+- **Playback-Aware Echo Gate & Drain Tracker (`AudioEngine.kt` + `EchoGuardHelper.kt`):**
+  - Tracks exact monotonic PCM buffer drain time (`playbackDrainEndTimeMs`) plus adaptive post-playback echo-tail cooldown (`620ms–850ms` on speakerphone, `220ms` on earpiece, `120ms` on headset) and UI chime suppression.
+  - Strictly gates mic uplink during speakerphone playback and echo decay so Suzy never hears her own audio output, while allowing full-duplex voice barge-in on headsets/earpiece and instant tap-on-orb/button interrupt on speakerphone.
+- **Reliable Turn-Taking & Defense-in-Depth (`SuzyViewModel.kt` + `GeminiLiveClient.kt`):**
+  - Sends `realtimeInput.audioStreamEnd = true` when gating mic at playback start so server-side VAD resets cleanly.
+  - Waits for `AudioTrack` buffer + echo tail to finish draining after `turnComplete` before transitioning back to `LISTENING` and reopening mic uplink.
+  - Tuned Gemini Live VAD (`START_SENSITIVITY_LOW`, `END_SENSITIVITY_HIGH`, `silenceDurationMs = 800`, `prefixPaddingMs = 200`) and added `EchoGuardHelper.isLikelySelfEchoTranscript` filtering.

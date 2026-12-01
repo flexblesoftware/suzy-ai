@@ -177,11 +177,12 @@ class GeminiLiveClient(
                     put("realtimeInputConfig", JSONObject().apply {
                         put("automaticActivityDetection", JSONObject().apply {
                             put("disabled", false)
-                            put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                            put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
-                            put("prefixPaddingMs", 160)
-                            put("silenceDurationMs", 760)
+                            put("startOfSpeechSensitivity", "START_SENSITIVITY_LOW")
+                            put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                            put("prefixPaddingMs", 200)
+                            put("silenceDurationMs", 800)
                         })
+                        put("activityHandling", if (settings.bargeInEnabled) "START_OF_ACTIVITY_INTERRUPTS" else "NO_INTERRUPTION")
                     })
                 }
                 if (currentTier <= 2) {
@@ -518,6 +519,17 @@ class GeminiLiveClient(
                     put("mimeType", "audio/pcm;rate=16000")
                     put("data", b64)
                 })
+            })
+        }
+        ws.send(msg.toString())
+    }
+
+    fun sendAudioStreamEnd() {
+        val ws = webSocket ?: return
+        if (!setupCompleted) return
+        val msg = JSONObject().apply {
+            put("realtimeInput", JSONObject().apply {
+                put("audioStreamEnd", true)
             })
         }
         ws.send(msg.toString())

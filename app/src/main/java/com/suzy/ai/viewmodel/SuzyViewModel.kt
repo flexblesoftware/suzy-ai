@@ -15,6 +15,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.suzy.ai.audio.AudioBlockReason
 import com.suzy.ai.audio.AudioEngine
+import com.suzy.ai.audio.EchoGuardHelper
+import android.os.SystemClock
 import com.suzy.ai.audio.ExternalMicCoexistenceGuard
 import com.suzy.ai.brain.JarvisMacroEngine
 import com.suzy.ai.brain.AgentStepTrace
@@ -115,7 +117,9 @@ data class SuzyUiState(
     val externalMicReason: String = "",
     val detectedEmotion: UserEmotion = UserEmotion.NEUTRAL,
     val emotionHintLabel: String = "",
-    val reconnectAttempt: Int = 0
+    val reconnectAttempt: Int = 0,
+    val audioRouteLabel: String = "Speaker",
+    val isEchoShieldActive: Boolean = true
 )
 
 class SuzyViewModel(application: Application) : AndroidViewModel(application), SensorEventListener {
@@ -267,6 +271,10 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     private var liveScreenVisionJob: Job? = null
     private var reconnectJob: Job? = null
     private var thinkingWatchdogJob: Job? = null
+    private var turnDrainJob: Job? = null
+    @Volatile private var sentStreamEndForTurn: Boolean = false
+    @Volatile private var lastAiSpokenOutput: String = ""
+    @Volatile private var lastAiPlaybackFinishedAtMs: Long = 0L
     @Volatile private var reconnectAttempts: Int = 0
     @Volatile private var lastAvgVoiceEnergy: Float = 0f
     @Volatile private var currentEmotionSignal = SuzyEmotionEngine.buildSignal(UserEmotion.NEUTRAL)
@@ -1105,16 +1113,18 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                     startLiveCallScreenVisionLoop()
                 }
                 audioEngine.isMuted = false
-                audioEngine.setSpeakerphone(_uiState.value.isSpeakerOn)
+                sentStreamEndForTurn = false
+                audioEngine.configureVoiceCommunicationRouting(_uiState.value.isSpeakerOn)
                 audioEngine.playUiChime(true)
                 audioEngine.startPlayback()
                 viewModelScope.launch {
-                    delay(350L) // Locked 350ms safe hardware mic release window
+                    delay(380L) // Safe hardware mic + chime settle window
                     if (gen != sessionGeneration) return@launch
                     audioEngine.startRecording(
+                        allowHeadsetBargeIn = { targetSettings.bargeInEnabled },
                         onAudioChunk = { pcm ->
-                            val isSpeakingNow = _uiState.value.state == SuzyState.SPEAKING
-                            val allowSend = !isSpeakingNow || targetSettings.bargeInEnabled
+                            val st = _uiState.value.state
+                            val allowSend = (st == SuzyState.LISTENING || st == SuzyState.THINKING) && !audioEngine.isEchoGateActive()
                             if (gen == sessionGeneration && !_uiState.value.isMuted && allowSend) {
                                 liveClient?.sendPcmAudio(pcm)
                             }
@@ -1145,7 +1155,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                             if (gen != sessionGeneration) return@startRecording
                             lastAvgVoiceEnergy = avgEnergy
                             thinkingWatchdogJob?.cancel()
-                            if (_uiState.value.state == SuzyState.SPEAKING && targetSettings.bargeInEnabled && avgEnergy >= 0.16f) {
+                            turnDrainJob?.cancel()
+                            if (_uiState.value.state == SuzyState.SPEAKING && targetSettings.bargeInEnabled && !audioEngine.isUsingBuiltInSpeaker()) {
+                                sentStreamEndForTurn = false
                                 audioEngine.flushPlayback()
                                 _uiState.update {
                                     it.copy(state = SuzyState.LISTENING, statusText = "$activeName is listening...", amplitude = avgEnergy)
@@ -1181,7 +1193,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                         state = SuzyState.LISTENING,
                         statusText = "$activeName is listening...",
                         isWakeWordListening = false,
-                        reconnectAttempt = 0
+                        reconnectAttempt = 0,
+                        audioRouteLabel = audioEngine.currentAudioRouteLabel(),
+                        isEchoShieldActive = true
                     )
                 }
                 CallServiceBridge.updateNotification(
@@ -1205,12 +1219,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             onAudioOutput = { pcm ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
                 thinkingWatchdogJob?.cancel()
-                if (_uiState.value.state != SuzyState.SPEAKING) {
-                    val activeName = targetSettings.activePersonaName
-                    _uiState.update {
-                        it.copy(state = SuzyState.SPEAKING, statusText = "$activeName is speaking...")
-                    }
-                }
+                turnDrainJob?.cancel()
+                // Play & advance playbackDrainEndTimeMs FIRST so echo gate slams shut immediately
+                val enteringSpeaking = _uiState.value.state != SuzyState.SPEAKING
                 audioEngine.playPcmChunk(pcm) { amp ->
                     if (gen == sessionGeneration) {
                         val now = System.currentTimeMillis()
@@ -1218,6 +1229,20 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                             lastUiAmpUpdateMs = now
                             _uiState.update { it.copy(amplitude = amp) }
                         }
+                    }
+                }
+                if (enteringSpeaking) {
+                    val activeName = targetSettings.activePersonaName
+                    if (!sentStreamEndForTurn && (audioEngine.isUsingBuiltInSpeaker() || !targetSettings.bargeInEnabled)) {
+                        sentStreamEndForTurn = true
+                        liveClient?.sendAudioStreamEnd()
+                    }
+                    _uiState.update {
+                        it.copy(
+                            state = SuzyState.SPEAKING,
+                            statusText = "$activeName is speaking...",
+                            audioRouteLabel = audioEngine.currentAudioRouteLabel()
+                        )
                     }
                 }
             },
@@ -1230,6 +1255,13 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onUserSpeechOutput = { spokenChunk ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
+                // Ignore any residual self-echo transcription while playback/echo-gate is active
+                if (audioEngine.isEchoGateActive() && audioEngine.isUsingBuiltInSpeaker()) return@GeminiLiveClient
+                val candidate = (userSpeechBuffer.toString() + spokenChunk).trim()
+                val elapsedSinceAi = SystemClock.elapsedRealtime() - lastAiPlaybackFinishedAtMs
+                if (EchoGuardHelper.isLikelySelfEchoTranscript(candidate, lastAiSpokenOutput, elapsedSinceAi)) {
+                    return@GeminiLiveClient
+                }
                 userSpeechBuffer.append(spokenChunk)
             },
             onToolCall = { callId: String, name: String, args: JSONObject ->
@@ -1305,9 +1337,14 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onInterrupted = {
                 if (gen != sessionGeneration) return@GeminiLiveClient
+                // Ignore server false-interrupts while on speakerphone with strict echo gate active
+                if (audioEngine.isUsingBuiltInSpeaker() && audioEngine.isEchoGateActive()) return@GeminiLiveClient
+                turnDrainJob?.cancel()
+                sentStreamEndForTurn = false
                 val activeName = targetSettings.activePersonaName
                 if (targetSettings.bargeInEnabled) {
                     audioEngine.flushPlayback()
+                    audioEngine.resetVadState()
                 }
                 _uiState.update {
                     it.copy(state = SuzyState.LISTENING, statusText = "$activeName is listening...", amplitude = 0.1f)
@@ -1338,16 +1375,32 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 }
                 val caption = _uiState.value.liveCaption.trim()
                 if (caption.isNotBlank()) {
+                    lastAiSpokenOutput = caption
                     sessionTurnLines.add("[$ts] $activeName: $caption")
                 }
-                _uiState.update {
-                    it.copy(
-                        state = SuzyState.LISTENING,
-                        statusText = "$activeName is listening...",
-                        lastCaption = if (caption.isNotBlank()) caption else it.lastCaption,
-                        liveCaption = "",
-                        amplitude = 0.05f
-                    )
+                // Wait for AudioTrack playback buffer + room echo tail to finish draining
+                // before switching back to LISTENING and reopening the microphone uplink!
+                turnDrainJob?.cancel()
+                turnDrainJob = viewModelScope.launch {
+                    val drainWaitMs = audioEngine.remainingEchoGateMs()
+                    if (drainWaitMs > 0L) {
+                        delay(drainWaitMs)
+                    }
+                    if (gen != sessionGeneration) return@launch
+                    if (audioEngine.isPlaybackActiveNow()) return@launch
+                    lastAiPlaybackFinishedAtMs = SystemClock.elapsedRealtime()
+                    sentStreamEndForTurn = false
+                    audioEngine.resetVadState()
+                    _uiState.update {
+                        it.copy(
+                            state = SuzyState.LISTENING,
+                            statusText = "$activeName is listening...",
+                            lastCaption = if (caption.isNotBlank()) caption else it.lastCaption,
+                            liveCaption = "",
+                            amplitude = 0.04f,
+                            audioRouteLabel = audioEngine.currentAudioRouteLabel()
+                        )
+                    }
                 }
             },
             onError = { err ->
@@ -1521,6 +1574,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         reconnectJob = null
         thinkingWatchdogJob?.cancel()
         thinkingWatchdogJob = null
+        turnDrainJob?.cancel()
+        turnDrainJob = null
+        sentStreamEndForTurn = false
         pendingWakeGreetingPrompt = null
         externalMicGuard.isSuzyActivelyRecording = false
         AnnouncerStateBridge.isLiveCallSessionActive = false
@@ -1752,8 +1808,13 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
 
     fun toggleSpeaker() {
         val next = !_uiState.value.isSpeakerOn
-        audioEngine.setSpeakerphone(next)
-        _uiState.update { it.copy(isSpeakerOn = next) }
+        audioEngine.configureVoiceCommunicationRouting(next)
+        _uiState.update {
+            it.copy(
+                isSpeakerOn = next,
+                audioRouteLabel = audioEngine.currentAudioRouteLabel()
+            )
+        }
     }
 
     fun toggleFlashlightManual() {
@@ -1768,8 +1829,18 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     }
 
     fun interruptSuzy() {
+        turnDrainJob?.cancel()
+        thinkingWatchdogJob?.cancel()
+        sentStreamEndForTurn = false
         audioEngine.flushPlayback()
-        _uiState.update { it.copy(state = SuzyState.LISTENING, statusText = "${settings.value.activePersonaName} sun rahi hai...") }
+        audioEngine.resetVadState()
+        _uiState.update {
+            it.copy(
+                state = SuzyState.LISTENING,
+                statusText = "${settings.value.activePersonaName} is listening...",
+                amplitude = 0.05f
+            )
+        }
     }
 
     fun updateSettings(updated: SuzySettings) {

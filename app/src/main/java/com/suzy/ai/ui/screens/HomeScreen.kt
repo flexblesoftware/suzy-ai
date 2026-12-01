@@ -596,7 +596,7 @@ private fun OrbTab(
                             }
                         }
                         Text(
-                            text = "${settings.voiceName} • ${settings.orbStyle.uppercase()} • ${memoryCount} MEM",
+                            text = if (isActive) "${settings.voiceName} • ${uiState.audioRouteLabel.uppercase()} • AEC SHIELD" else "${settings.voiceName} • ${settings.orbStyle.uppercase()} • ${memoryCount} MEM",
                             color = NeonCyan,
                             fontSize = 9.sp,
                             letterSpacing = 0.7.sp,
@@ -643,16 +643,22 @@ private fun OrbTab(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            SuzyOrb(
-                state = uiState.state,
-                amplitude = uiState.amplitude,
-                orbSize = if (settings.layoutMode == "zen") 270.dp else if (isActive && settings.captionsEnabled) 205.dp else 235.dp,
-                orbStyle = settings.orbStyle,
-                primaryColor = orbPrimary,
-                secondaryColor = orbSecondary,
-                glowIntensity = if (settings.lowEffectsMode) 0.45f else settings.orbGlowIntensity,
-                spinSpeed = if (settings.lowEffectsMode) 0.35f else settings.orbSpinSpeed
-            )
+            Box(
+                modifier = Modifier.clickable(enabled = uiState.state == SuzyState.SPEAKING) {
+                    onInterruptClick()
+                }
+            ) {
+                SuzyOrb(
+                    state = uiState.state,
+                    amplitude = uiState.amplitude,
+                    orbSize = if (settings.layoutMode == "zen") 270.dp else if (isActive && settings.captionsEnabled) 205.dp else 235.dp,
+                    orbStyle = settings.orbStyle,
+                    primaryColor = orbPrimary,
+                    secondaryColor = orbSecondary,
+                    glowIntensity = if (settings.lowEffectsMode) 0.45f else settings.orbGlowIntensity,
+                    spinSpeed = if (settings.lowEffectsMode) 0.35f else settings.orbSpinSpeed
+                )
+            }
 
             if (isActive) {
                 Spacer(modifier = Modifier.height(6.dp))

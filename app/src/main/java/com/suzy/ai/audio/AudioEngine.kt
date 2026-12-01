@@ -14,8 +14,10 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.ToneGenerator
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,12 +47,41 @@ class AudioEngine(
         private set
 
     @Volatile
+    var isHardwareAecActive: Boolean = false
+        private set
+
+    @Volatile
+    var isHardwareNsActive: Boolean = false
+        private set
+
+    @Volatile
+    var isHardwareAgcActive: Boolean = false
+        private set
+
+    @Volatile
+    private var preferSpeakerphone: Boolean = true
+
+    @Volatile
     private var focusPausedBySystem: Boolean = false
+
+    // Monotonic playback drain & echo-tail tracking (immune to wall-clock adjustments)
+    @Volatile
+    private var playbackDrainEndTimeMs: Long = 0L
+
+    @Volatile
+    private var chimeSuppressUntilMs: Long = 0L
+
+    @Volatile
+    private var currentPlaybackRms: Float = 0f
+
+    @Volatile
+    private var vadResetRequested: Boolean = false
 
     private var recordJob: Job? = null
     private var audioRecord: AudioRecord? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
+    private var automaticGainControl: AutomaticGainControl? = null
 
     private var audioTrack: AudioTrack? = null
     private val playbackLock = Any()
@@ -79,6 +110,92 @@ class AudioEngine(
             context,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isExternalHeadsetConnected(): Boolean {
+        val am = audioManager ?: return false
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                outputs.any { dev ->
+                    dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                        dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                        dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                        dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                        dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                am.isWiredHeadsetOn || am.isBluetoothScoOn || am.isBluetoothA2dpOn
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isUsingBuiltInSpeaker(): Boolean {
+        if (isExternalHeadsetConnected()) return false
+        val am = audioManager ?: return preferSpeakerphone
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val commDev = am.communicationDevice
+                if (commDev != null) {
+                    commDev.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                } else {
+                    preferSpeakerphone
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn
+            }
+        } catch (_: Exception) {
+            preferSpeakerphone
+        }
+    }
+
+    fun currentAudioRouteLabel(): String {
+        val am = audioManager
+        if (isExternalHeadsetConnected()) {
+            val isBt = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && am != null) {
+                    am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+                    }
+                } else false
+            } catch (_: Exception) { false }
+            return if (isBt) "Bluetooth" else "Headset"
+        }
+        return if (isUsingBuiltInSpeaker()) "Speaker" else "Earpiece"
+    }
+
+    fun isPlaybackActiveNow(): Boolean {
+        return SystemClock.elapsedRealtime() < playbackDrainEndTimeMs
+    }
+
+    fun echoTailGuardMs(): Long {
+        return EchoGuardHelper.computeEchoTailGuardMs(
+            isBuiltInSpeaker = isUsingBuiltInSpeaker(),
+            isExternalHeadset = isExternalHeadsetConnected(),
+            hasHardwareAec = isHardwareAecActive
+        )
+    }
+
+    fun isEchoGateActive(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        return now < (playbackDrainEndTimeMs + echoTailGuardMs()) || now < chimeSuppressUntilMs
+    }
+
+    fun remainingEchoGateMs(): Long {
+        val now = SystemClock.elapsedRealtime()
+        val gateUntil = max(playbackDrainEndTimeMs + echoTailGuardMs(), chimeSuppressUntilMs)
+        return (gateUntil - now).coerceAtLeast(0L)
+    }
+
+    fun resetVadState() {
+        vadResetRequested = true
     }
 
     fun requestAudioFocus(): Boolean {
@@ -130,44 +247,74 @@ class AudioEngine(
         }
     }
 
-    fun setSpeakerphone(enabled: Boolean) {
+    /**
+     * Configures Android voice communication mode & output routing BEFORE AudioRecord/AudioTrack
+     * initialization so the OEM HAL properly activates hardware Acoustic Echo Cancellation (AEC).
+     */
+    fun configureVoiceCommunicationRouting(speakerEnabled: Boolean) {
+        preferSpeakerphone = speakerEnabled
         val am = audioManager ?: return
         try {
             am.mode = AudioManager.MODE_IN_COMMUNICATION
+            val headsetConnected = isExternalHeadsetConnected()
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val targetType = if (enabled) {
-                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                val available = am.availableCommunicationDevices
+                val chosen = if (headsetConnected) {
+                    available.firstOrNull {
+                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                    }
                 } else {
-                    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                    val targetType = if (speakerEnabled) {
+                        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    } else {
+                        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                    }
+                    available.firstOrNull { it.type == targetType }
                 }
-                val device = am.availableCommunicationDevices.firstOrNull { it.type == targetType }
-                if (device != null) {
-                    am.setCommunicationDevice(device)
-                } else if (!enabled) {
+
+                if (chosen != null) {
+                    am.setCommunicationDevice(chosen)
+                } else if (!speakerEnabled) {
                     am.clearCommunicationDevice()
                 }
             }
-            @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = enabled
+
+            if (headsetConnected) {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = false
+            } else {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = speakerEnabled
+            }
         } catch (_: Exception) {
         }
     }
 
+    fun setSpeakerphone(enabled: Boolean) {
+        configureVoiceCommunicationRouting(enabled)
+    }
+
     fun playMicToggleSound(isMicOn: Boolean) {
+        // Gate mic briefly while chime plays so the chime tone never leaks into Gemini Live
+        chimeSuppressUntilMs = max(chimeSuppressUntilMs, SystemClock.elapsedRealtime() + 360L)
         scope.launch(Dispatchers.IO) {
             var tg: ToneGenerator? = null
             try {
-                tg = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
+                tg = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 72)
                 if (isMicOn) {
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 90)
-                    delay(100L)
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 125)
-                    delay(140L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 85)
+                    delay(95L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 110)
+                    delay(125L)
                 } else {
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 90)
-                    delay(100L)
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 125)
-                    delay(140L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 85)
+                    delay(95L)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 110)
+                    delay(125L)
                 }
             } catch (_: Exception) {
             } finally {
@@ -183,6 +330,13 @@ class AudioEngine(
     @SuppressLint("MissingPermission")
     private fun createValidatedAudioRecord(): AudioRecord? {
         if (!hasRecordPermission()) return null
+
+        // Ensure voice-communication mode is active BEFORE creating AudioRecord for HW AEC
+        try {
+            audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
+        } catch (_: Exception) {
+        }
+
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE_IN,
             AudioFormat.CHANNEL_IN_MONO,
@@ -219,31 +373,55 @@ class AudioEngine(
     }
 
     private fun attachHardwareAudioEffects(sessionId: Int) {
+        releaseHardwareAudioEffects()
         try {
             if (AcousticEchoCanceler.isAvailable()) {
-                echoCanceler?.release()
-                echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply {
-                    enabled = true
+                val aec = AcousticEchoCanceler.create(sessionId)
+                if (aec != null) {
+                    aec.enabled = true
+                    echoCanceler = aec
+                    isHardwareAecActive = aec.enabled
                 }
             }
         } catch (_: Exception) {
+            isHardwareAecActive = false
         }
         try {
             if (NoiseSuppressor.isAvailable()) {
-                noiseSuppressor?.release()
-                noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply {
-                    enabled = true
+                val ns = NoiseSuppressor.create(sessionId)
+                if (ns != null) {
+                    ns.enabled = true
+                    noiseSuppressor = ns
+                    isHardwareNsActive = ns.enabled
                 }
             }
         } catch (_: Exception) {
+            isHardwareNsActive = false
+        }
+        try {
+            if (AutomaticGainControl.isAvailable()) {
+                val agc = AutomaticGainControl.create(sessionId)
+                if (agc != null) {
+                    agc.enabled = true
+                    automaticGainControl = agc
+                    isHardwareAgcActive = agc.enabled
+                }
+            }
+        } catch (_: Exception) {
+            isHardwareAgcActive = false
         }
     }
 
     private fun releaseHardwareAudioEffects() {
         try { echoCanceler?.release() } catch (_: Exception) {}
         echoCanceler = null
+        isHardwareAecActive = false
         try { noiseSuppressor?.release() } catch (_: Exception) {}
         noiseSuppressor = null
+        isHardwareNsActive = false
+        try { automaticGainControl?.release() } catch (_: Exception) {}
+        automaticGainControl = null
+        isHardwareAgcActive = false
     }
 
     fun startRecording(
@@ -251,7 +429,8 @@ class AudioEngine(
         onAmplitude: (Float) -> Unit,
         onError: (String) -> Unit = {},
         onUserSpeechStart: (avgEnergy: Float) -> Unit = {},
-        onUserSpeechPause: (avgEnergy: Float) -> Unit = {}
+        onUserSpeechPause: (avgEnergy: Float) -> Unit = {},
+        allowHeadsetBargeIn: () -> Boolean = { true }
     ) {
         if (!hasRecordPermission()) {
             onError("Microphone permission (RECORD_AUDIO) is not granted")
@@ -260,6 +439,7 @@ class AudioEngine(
 
         stopRecordingOnly()
         requestAudioFocus()
+        configureVoiceCommunicationRouting(preferSpeakerphone)
 
         recordJob = scope.launch(Dispatchers.IO) {
             val recorder = createValidatedAudioRecord()
@@ -273,12 +453,14 @@ class AudioEngine(
             val chunkBytes = ByteArray(1280) // 40ms frame at 16kHz 16-bit mono
             var consecutiveReadErrors = 0
 
-            // Natural conversational VAD state (for fast barge-in & smooth Thinking indicator)
+            // Playback-aware VAD + adaptive ambient noise floor
             var isUserSpeakingNow = false
             var voicedFramesStreak = 0
             var silentFramesStreak = 0
+            var bargeInStreak = 0
             var utteranceEnergySum = 0f
             var utteranceEnergyCount = 0
+            var ambientNoiseFloor = 0.025f
 
             try {
                 recorder.startRecording()
@@ -289,10 +471,21 @@ class AudioEngine(
                 isRecording = true
 
                 while (isActive && isRecording) {
+                    if (vadResetRequested) {
+                        vadResetRequested = false
+                        isUserSpeakingNow = false
+                        voicedFramesStreak = 0
+                        silentFramesStreak = 0
+                        bargeInStreak = 0
+                        utteranceEnergySum = 0f
+                        utteranceEnergyCount = 0
+                    }
+
                     if (isMuted || focusPausedBySystem) {
                         isUserSpeakingNow = false
                         voicedFramesStreak = 0
                         silentFramesStreak = 0
+                        bargeInStreak = 0
                         onAmplitude(0f)
                         delay(80L)
                         continue
@@ -301,8 +494,6 @@ class AudioEngine(
                     val read = recorder.read(chunkBytes, 0, chunkBytes.size)
                     if (read > 0) {
                         consecutiveReadErrors = 0
-                        val copy = chunkBytes.copyOf(read)
-                        onAudioChunk(copy)
 
                         var sumSq = 0.0
                         var samples = 0
@@ -317,21 +508,63 @@ class AudioEngine(
                         }
                         val rms = if (samples > 0) sqrt(sumSq / samples) else 0.0
                         val normAmp = (rms / 7200.0).toFloat().coerceIn(0f, 1f)
+
+                        // PLAYBACK-AWARE ECHO GATE:
+                        // While Suzy's speaker is playing audio OR within the post-playback echo tail,
+                        // NEVER loop speaker audio back to Gemini Live!
+                        if (isEchoGateActive()) {
+                            isUserSpeakingNow = false
+                            voicedFramesStreak = 0
+                            silentFramesStreak = 0
+
+                            val onBuiltInSpeaker = isUsingBuiltInSpeaker()
+                            if (onBuiltInSpeaker) {
+                                // Built-in speakerphone: strict zero-loopback echo gate.
+                                // Drop mic frames completely while speaker is active or echoing in room.
+                                bargeInStreak = 0
+                            } else if (allowHeadsetBargeIn() && isPlaybackActiveNow()) {
+                                // Headset / Bluetooth / Earpiece (near-zero acoustic coupling):
+                                // Allow genuine voice barge-in above adaptive double-talk threshold.
+                                val doubleTalkThreshold = max(0.20f, ambientNoiseFloor * 3.0f).coerceAtMost(0.45f)
+                                if (normAmp >= doubleTalkThreshold) {
+                                    bargeInStreak++
+                                    if (bargeInStreak >= 4) { // 160ms sustained user voice on headset/earpiece
+                                        bargeInStreak = 0
+                                        flushPlayback()
+                                        isUserSpeakingNow = true
+                                        onUserSpeechStart(normAmp)
+                                        onAudioChunk(chunkBytes.copyOf(read))
+                                        onAmplitude(normAmp)
+                                    }
+                                } else {
+                                    bargeInStreak = 0
+                                }
+                            } else {
+                                bargeInStreak = 0
+                            }
+                            continue
+                        }
+
+                        // Echo gate is OPEN (Suzy is silent & room echo has decayed) —
+                        // stream clean AEC+NS+AGC user audio to Gemini Live.
+                        bargeInStreak = 0
+                        onAudioChunk(chunkBytes.copyOf(read))
                         onAmplitude(normAmp)
 
-                        // Hysteresis speech detection (40ms per frame):
-                        // ~160ms sustained speech to trigger speech-start, ~720ms quiet to signal turn pause
-                        if (normAmp >= 0.085f) {
+                        val speechThreshold = max(0.085f, ambientNoiseFloor * 2.4f).coerceIn(0.085f, 0.28f)
+                        if (normAmp >= speechThreshold) {
                             voicedFramesStreak++
                             silentFramesStreak = 0
                             utteranceEnergySum += normAmp
                             utteranceEnergyCount++
-                            if (!isUserSpeakingNow && voicedFramesStreak >= 4) {
+                            if (!isUserSpeakingNow && voicedFramesStreak >= 4) { // 160ms sustained voice
                                 isUserSpeakingNow = true
                                 val avg = if (utteranceEnergyCount > 0) utteranceEnergySum / utteranceEnergyCount else normAmp
                                 onUserSpeechStart(avg)
                             }
                         } else {
+                            // Slowly track quiet room ambient noise floor
+                            ambientNoiseFloor = (ambientNoiseFloor * 0.96f + normAmp * 0.04f).coerceIn(0.01f, 0.12f)
                             voicedFramesStreak = 0
                             if (isUserSpeakingNow) {
                                 silentFramesStreak++
@@ -394,6 +627,11 @@ class AudioEngine(
             try { audioTrack?.release() } catch (_: Exception) {}
             audioTrack = null
 
+            try {
+                audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
+            } catch (_: Exception) {
+            }
+
             val minBuf = AudioTrack.getMinBufferSize(
                 SAMPLE_RATE_OUT,
                 AudioFormat.CHANNEL_OUT_MONO,
@@ -429,6 +667,12 @@ class AudioEngine(
 
     fun playPcmChunk(pcmBytes: ByteArray, onAmplitude: (Float) -> Unit = {}) {
         if (pcmBytes.isEmpty()) return
+
+        // Advance monotonic playback drain deadline FIRST so echo gate closes immediately
+        val now = SystemClock.elapsedRealtime()
+        val chunkMs = EchoGuardHelper.computePcmDurationMs(pcmBytes.size, SAMPLE_RATE_OUT)
+        playbackDrainEndTimeMs = max(now, playbackDrainEndTimeMs) + chunkMs
+
         synchronized(playbackLock) {
             if (audioTrack == null || audioTrack?.state != AudioTrack.STATE_INITIALIZED) {
                 startPlayback()
@@ -455,10 +699,15 @@ class AudioEngine(
             i += 2
         }
         val rms = if (samples > 0) sqrt(sumSq / samples) else 0.0
-        onAmplitude((rms / 8200.0).toFloat().coerceIn(0f, 1f))
+        val amp = (rms / 8200.0).toFloat().coerceIn(0f, 1f)
+        currentPlaybackRms = currentPlaybackRms * 0.65f + amp * 0.35f
+        onAmplitude(amp)
     }
 
     fun flushPlayback() {
+        val now = SystemClock.elapsedRealtime()
+        playbackDrainEndTimeMs = now + 90L // Short hardware flush settle window
+        currentPlaybackRms = 0f
         synchronized(playbackLock) {
             val track = audioTrack ?: return
             try {
@@ -471,6 +720,9 @@ class AudioEngine(
     }
 
     fun releaseAll() {
+        playbackDrainEndTimeMs = 0L
+        chimeSuppressUntilMs = 0L
+        currentPlaybackRms = 0f
         stopRecordingOnly()
         synchronized(playbackLock) {
             try { audioTrack?.pause() } catch (_: Exception) {}

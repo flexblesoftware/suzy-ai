@@ -1,5 +1,6 @@
 package com.suzy.ai
 
+import com.suzy.ai.audio.EchoGuardHelper
 import com.suzy.ai.brain.JarvisMacroEngine
 import com.suzy.ai.brain.SuzyEmotionEngine
 import com.suzy.ai.brain.SuzyPersonalityEngine
@@ -94,5 +95,26 @@ class SuzyPhase4UnitTests {
         assertFalse(json.contains("SECRET_SEARCH_789"))
         assertFalse(json.contains("9999"))
         assertFalse(json.contains("topsecret"))
+    }
+
+    @Test
+    fun testEchoGuardDurationAndTailTiming() {
+        // 24kHz 16-bit mono = 48 bytes per ms -> 4800 bytes = 100ms
+        assertEquals(100L, EchoGuardHelper.computePcmDurationMs(4800, 24000))
+        // Speakerphone has longer tail guard than headset
+        val speakerTail = EchoGuardHelper.computeEchoTailGuardMs(isBuiltInSpeaker = true, isExternalHeadset = false, hasHardwareAec = true)
+        val headsetTail = EchoGuardHelper.computeEchoTailGuardMs(isBuiltInSpeaker = false, isExternalHeadset = true, hasHardwareAec = true)
+        assertTrue(speakerTail > headsetTail)
+    }
+
+    @Test
+    fun testSelfEchoTranscriptRejection() {
+        val aiSaid = "Haan yaar, main bilkul theek hoon, tum batao aaj ka din kaisa raha"
+        // Residual echo of Suzy's own words right after playback must be rejected
+        assertTrue(EchoGuardHelper.isLikelySelfEchoTranscript("main bilkul theek hoon tum batao", aiSaid, 450L))
+        // Genuine different user speech right after playback must be accepted
+        assertFalse(EchoGuardHelper.isLikelySelfEchoTranscript("Mera din thoda busy tha coding mein", aiSaid, 450L))
+        // Even similar words much later (after 3s) should not be rejected as echo
+        assertFalse(EchoGuardHelper.isLikelySelfEchoTranscript("main bilkul theek hoon", aiSaid, 3500L))
     }
 }
