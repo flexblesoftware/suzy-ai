@@ -136,4 +136,19 @@ object GitHubReleaseGate {
         }
         return Result.success("Verified ${pkgInfo.packageName} (v${pkgInfo.versionName}) • SHA-256: ${actualSha.take(12)}...")
     }
+
+    fun isNewerVersion(remoteVersion: String, currentVersion: String): Boolean {
+        val rParts = remoteVersion.trim().removePrefix("v").removePrefix("V").split(".").mapNotNull { it.filter { c -> c.isDigit() }.toIntOrNull() }
+        val cParts = currentVersion.trim().removePrefix("v").removePrefix("V").split(".").mapNotNull { it.filter { c -> c.isDigit() }.toIntOrNull() }
+        val maxLen = maxOf(rParts.size, cParts.size)
+        for (i in 0 until maxLen) {
+            val r = rParts.getOrElse(i) { 0 }
+            val c = cParts.getOrElse(i) { 0 }
+            if (r != c) return r > c
+        }
+        return false
+    }
 }
+
+fun isNewerVersion(remoteVersion: String, currentVersion: String): Boolean =
+    GitHubReleaseGate.isNewerVersion(remoteVersion, currentVersion)
