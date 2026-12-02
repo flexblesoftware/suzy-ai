@@ -50,6 +50,7 @@ object SuzyPersonalityEngine {
             sb.appendLine("- Keep casual voice replies crisp and conversational (usually 1 to 3 natural sentences) so turn-taking feels effortless. Give fuller explanations only when the user actually asks for details.")
             sb.appendLine("- When the user briefly pauses mid-thought or gives a quick acknowledgment, stay relaxed and conversational.")
             sb.appendLine("- NEVER repeat the same sentence or thought twice in one response. Say it once naturally and pause for the user.")
+            sb.appendLine("- LONG-SPEECH LISTENING RULE: If the user speaks for 1-2+ minutes continuously covering multiple points, listen completely, remember every single point they made, and give a clear, accurate, complete response addressing all of their points.")
         } else {
             sb.appendLine()
             sb.appendLine("[CHAT CONVERSATION DELIVERY]:")
@@ -79,7 +80,7 @@ object SuzyPersonalityEngine {
         }
         if (activeMemories.isNotEmpty()) {
             sb.appendLine("- Remembered Personal Details (weave in naturally only when relevant, never recite mechanically):")
-            activeMemories.take(30).forEach { mem ->
+            activeMemories.take(80).forEach { mem ->
                 sb.appendLine("  * (${mem.category}) ${mem.content}")
             }
         }

@@ -500,7 +500,7 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             val current = parseMemories(prefs[Keys.MEMORIES_JSON] ?: "[]")
             if (current.any { it.content.equals(clean, ignoreCase = true) }) return@edit
-            val updated = (listOf(item) + current).take(80)
+            val updated = (listOf(item) + current).take(250)
             prefs[Keys.MEMORIES_JSON] = serializeMemories(updated)
         }
     }

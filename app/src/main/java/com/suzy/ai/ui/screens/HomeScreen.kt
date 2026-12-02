@@ -770,26 +770,59 @@ private fun OrbTab(
                 }
             }
 
+            if (isActive && settings.layoutMode != "zen") {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    GlassCard(
+                        shape = RoundedCornerShape(50),
+                        accentBorder = if (settings.captionsEnabled) NeonCyan else NeonPurple,
+                        modifier = Modifier.clickable { onToggleCaptions() }
+                    ) {
+                        Text(
+                            text = if (settings.captionsEnabled) "HIDE TRANSCRIPT" else "SHOW TRANSCRIPT",
+                            color = if (settings.captionsEnabled) NeonCyan else TextSecondary,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
             if (settings.captionsEnabled && isActive && settings.layoutMode != "zen") {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+                val fullLiveTranscript = buildString {
+                    if (uiState.userLiveTranscript.isNotBlank()) {
+                        appendLine("You: ${uiState.userLiveTranscript}")
+                    }
+                    if (captionToShow.isNotBlank()) {
+                        append("${settings.activePersonaName}: $captionToShow")
+                    }
+                }.trim()
+                LaunchedEffect(fullLiveTranscript) {
+                    captionScrollState.animateScrollTo(captionScrollState.maxValue)
+                }
                 GlassCard(
                     shape = RoundedCornerShape(16.dp),
-                    accentBorder = if (uiState.state == SuzyState.SPEAKING) NeonPink else NeonPurple,
+                    accentBorder = if (uiState.state == SuzyState.SPEAKING) NeonPink else NeonCyan,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text(
-                            text = "${settings.activePersonaName.uppercase()} • LIVE TRANSCRIPT",
+                            text = "LIVE TRANSCRIPT (YOU & ${settings.activePersonaName.uppercase()})",
                             color = NeonCyan,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
                         )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Box(modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp, max = 56.dp).verticalScroll(captionScrollState)) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Box(modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp, max = 120.dp).verticalScroll(captionScrollState)) {
                             Text(
-                                text = captionToShow.ifBlank { "Start speaking — live transcript will appear here..." },
-                                color = if (captionToShow.isBlank()) TextSecondary else TextPrimary,
+                                text = fullLiveTranscript.ifBlank { "Start speaking — aap jo bolenge aur ${settings.activePersonaName} ka jawab yahan live dikhega..." },
+                                color = if (fullLiveTranscript.isBlank()) TextSecondary else TextPrimary,
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp,
                                 modifier = Modifier.fillMaxWidth()

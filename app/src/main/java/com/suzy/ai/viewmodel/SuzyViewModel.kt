@@ -91,6 +91,7 @@ data class SuzyUiState(
     val state: SuzyState = SuzyState.IDLE,
     val statusText: String = "Say \"Hey Suzy\" or Tap Start Call",
     val liveCaption: String = "",
+    val userLiveTranscript: String = "",
     val lastCaption: String = "",
     val amplitude: Float = 0f,
     val isMuted: Boolean = false,
@@ -1506,7 +1507,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onTextOutput = { text ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
-                val nextCaption = (_uiState.value.liveCaption + text).takeLast(320)
+                val nextCaption = (_uiState.value.liveCaption + text).takeLast(2400)
                 _uiState.update { cur ->
                     cur.copy(liveCaption = nextCaption, lastCaption = nextCaption)
                 }
@@ -1522,6 +1523,8 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 }
                 armTurnForAiReply()
                 userSpeechBuffer.append(spokenChunk)
+                val liveUserText = userSpeechBuffer.toString().trim().takeLast(2400)
+                _uiState.update { it.copy(userLiveTranscript = liveUserText) }
             },
             onToolCall = { callId: String, name: String, args: JSONObject ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
@@ -1621,6 +1624,19 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 val ts = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
                 if (spokenByUser.isNotBlank()) {
                     sessionTurnLines.add("[$ts] ${targetSettings.ownerName}: $spokenByUser")
+                    val lSpoken = spokenByUser.lowercase(Locale.US)
+                    val shouldAutoRemember = spokenByUser.length >= 18 && (
+                        lSpoken.contains("yaad rakh") || lSpoken.contains("remember") ||
+                        lSpoken.contains("mera naam") || lSpoken.contains("my name is") ||
+                        lSpoken.contains("mujhe pasand") || lSpoken.contains("i like ") ||
+                        (lSpoken.contains("main ") && lSpoken.contains(" hoon")) ||
+                        lSpoken.contains("mera ") || lSpoken.contains("meri ")
+                    )
+                    if (shouldAutoRemember) {
+                        viewModelScope.launch {
+                            repo.addMemory("Long-Term Voice", spokenByUser.take(260), pinned = false)
+                        }
+                    }
                     // LIVE VOICE SAFETY NET: If user gave a clear YouTube / Multi-Task / Device command
                     // and Gemini replied verbally WITHOUT calling the function tool, execute it locally now!
                     if (!spokenByUser.equals(lastExecutedVoiceUtterance, ignoreCase = true) &&
@@ -1824,6 +1840,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 state = SuzyState.CONNECTING,
                 statusText = "Connecting to ${baseSettings.activePersonaName}...",
                 liveCaption = "",
+                userLiveTranscript = "",
                 lastCaption = "",
                 isMuted = false,
                 isWakeWordListening = false

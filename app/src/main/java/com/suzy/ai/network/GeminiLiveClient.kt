@@ -193,9 +193,9 @@ class GeminiLiveClient(
                         put("automaticActivityDetection", JSONObject().apply {
                             put("disabled", false)
                             put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                            put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                            put("prefixPaddingMs", 140)
-                            put("silenceDurationMs", 650)
+                            put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
+                            put("prefixPaddingMs", 250)
+                            put("silenceDurationMs", 1800)
                         })
                         put("activityHandling", if (settings.bargeInEnabled) "START_OF_ACTIVITY_INTERRUPTS" else "NO_INTERRUPTION")
                     })

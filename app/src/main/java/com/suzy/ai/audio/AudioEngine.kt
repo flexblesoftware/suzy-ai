@@ -788,7 +788,7 @@ class AudioEngine(
                             } else {
                                 silentFramesSinceVoice++
                                 // Only mark UI "Thinking..." after a full ~2.2s (55 frames) real pause following genuine speech
-                                if (!pauseCallbackFiredForUtterance && silentFramesSinceVoice >= 12) {
+                                if (!pauseCallbackFiredForUtterance && silentFramesSinceVoice >= 38) {
                                     pauseCallbackFiredForUtterance = true
                                     isUplinkOpenForUtterance = false
                                     isUserSpeakingNow = false
