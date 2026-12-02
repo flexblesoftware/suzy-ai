@@ -78,6 +78,7 @@ data class SuzySettings(
     val conversationStyle: String = "Balanced Natural",
     // Wake word & Privacy Shields
     val wakeWordEnabled: Boolean = true,
+    val respondOnlyOnNameEnabled: Boolean = true,
     val customWakePhrase: String = "Hey Suzy",
     val mediaShieldEnabled: Boolean = true,
     val callPrivacyShieldEnabled: Boolean = true,
@@ -187,6 +188,7 @@ class SettingsRepository(private val context: Context) {
         val AFFECTION_LEVEL = floatPreferencesKey("affection_level_v14")
         val CONVERSATION_STYLE = stringPreferencesKey("conversation_style_v14")
         val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
+        val RESPOND_ONLY_ON_NAME = booleanPreferencesKey("respond_only_on_name_v18")
         val CUSTOM_WAKE_PHRASE = stringPreferencesKey("custom_wake_phrase")
         val MEDIA_SHIELD_ENABLED = booleanPreferencesKey("media_shield_enabled")
         val CALL_PRIVACY_SHIELD_ENABLED = booleanPreferencesKey("call_privacy_shield_enabled")
@@ -300,6 +302,7 @@ class SettingsRepository(private val context: Context) {
             affectionLevel = prefs[Keys.AFFECTION_LEVEL] ?: 0.65f,
             conversationStyle = prefs[Keys.CONVERSATION_STYLE] ?: "Balanced Natural",
             wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: true,
+            respondOnlyOnNameEnabled = prefs[Keys.RESPOND_ONLY_ON_NAME] ?: true,
             customWakePhrase = prefs[Keys.CUSTOM_WAKE_PHRASE] ?: "Hey Suzy",
             mediaShieldEnabled = prefs[Keys.MEDIA_SHIELD_ENABLED] ?: true,
             callPrivacyShieldEnabled = prefs[Keys.CALL_PRIVACY_SHIELD_ENABLED] ?: true,
@@ -417,6 +420,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.AFFECTION_LEVEL] = settings.affectionLevel.coerceIn(0f, 1f)
             prefs[Keys.CONVERSATION_STYLE] = settings.conversationStyle.trim().ifBlank { "Balanced Natural" }
             prefs[Keys.WAKE_WORD_ENABLED] = settings.wakeWordEnabled
+            prefs[Keys.RESPOND_ONLY_ON_NAME] = settings.respondOnlyOnNameEnabled
             prefs[Keys.CUSTOM_WAKE_PHRASE] = settings.customWakePhrase.trim().ifBlank { "Hey Suzy" }
             prefs[Keys.MEDIA_SHIELD_ENABLED] = settings.mediaShieldEnabled
             prefs[Keys.CALL_PRIVACY_SHIELD_ENABLED] = settings.callPrivacyShieldEnabled

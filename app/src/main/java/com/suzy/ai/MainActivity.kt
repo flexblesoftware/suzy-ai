@@ -245,6 +245,7 @@ class MainActivity : ComponentActivity() {
                         onToggleMute = { vm.toggleMute() },
                         onToggleSpeaker = { vm.toggleSpeaker() },
                         onToggleCaptions = { vm.toggleCaptions() },
+                        onToggleRespondOnlyOnName = { vm.toggleRespondOnlyOnName() },
                         onSelectMood = { vm.selectMood(it) },
                         onSelectPersona = { vm.selectPersona(it) },
                         onCreateCustomPersona = { name, role, voice, colorHex, prompt, gender ->

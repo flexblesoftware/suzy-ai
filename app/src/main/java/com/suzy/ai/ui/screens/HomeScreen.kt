@@ -162,6 +162,7 @@ fun HomeScreen(
     onToggleMute: () -> Unit,
     onToggleSpeaker: () -> Unit,
     onToggleCaptions: () -> Unit,
+    onToggleRespondOnlyOnName: () -> Unit = {},
     onSelectMood: (MoodOption) -> Unit,
     onSelectPersona: (PersonaProfile) -> Unit,
     onCreateCustomPersona: (String, String, String, Long, String, String) -> Unit,
@@ -376,6 +377,7 @@ fun HomeScreen(
                         onToggleMute = onToggleMute,
                         onToggleSpeaker = onToggleSpeaker,
                         onToggleCaptions = onToggleCaptions,
+                        onToggleRespondOnlyOnName = onToggleRespondOnlyOnName,
                         onSelectMood = onSelectMood,
                         onExitZenMode = { onUpdateSettings(settings.copy(layoutMode = "standard")) },
                         onQuickReaction = onQuickReaction,
@@ -545,6 +547,7 @@ private fun OrbTab(
     onToggleMute: () -> Unit,
     onToggleSpeaker: () -> Unit,
     onToggleCaptions: () -> Unit,
+    onToggleRespondOnlyOnName: () -> Unit = {},
     onSelectMood: (MoodOption) -> Unit,
     onExitZenMode: () -> Unit,
     onQuickReaction: (String) -> Unit,
@@ -843,6 +846,23 @@ private fun OrbTab(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp)
                 ) {
+                    GlassCard(
+                        shape = RoundedCornerShape(50),
+                        accentBorder = if (settings.respondOnlyOnNameEnabled) Color(0xFF34D399) else NeonPurple,
+                        modifier = Modifier.clickable { onToggleRespondOnlyOnName() }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                            Icon(Icons.Rounded.RecordVoiceOver, contentDescription = "Name Only Mode", tint = if (settings.respondOnlyOnNameEnabled) Color(0xFF34D399) else TextSecondary, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (settings.respondOnlyOnNameEnabled) "NAME ONLY: ON" else "NAME ONLY: OFF",
+                                color = if (settings.respondOnlyOnNameEnabled) Color(0xFF34D399) else TextSecondary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
                     GlassCard(
                         shape = RoundedCornerShape(50),
                         accentBorder = if (uiState.isFloatingOrbActive) Color(0xFF34D399) else NeonPink,

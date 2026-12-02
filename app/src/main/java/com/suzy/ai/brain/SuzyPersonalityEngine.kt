@@ -50,6 +50,12 @@ object SuzyPersonalityEngine {
             sb.appendLine("- Keep casual voice replies crisp and conversational (usually 1 to 3 natural sentences) so turn-taking feels effortless. Give fuller explanations only when the user actually asks for details.")
             sb.appendLine("- When the user briefly pauses mid-thought or gives a quick acknowledgment, stay relaxed and conversational.")
             sb.appendLine("- NEVER repeat the same sentence or thought twice in one response. Say it once naturally and pause for the user.")
+            if (settings.respondOnlyOnNameEnabled) {
+                val pName = settings.activePersonaName.ifBlank { "Suzy" }
+                val altHindi = if (pName.equals("Suzy", ignoreCase = true)) " / 'Suji' / 'सूजी' / 'सुजी'" else ""
+                sb.appendLine("- STRICT NAME-ONLY ACTIVATION MODE (CRITICAL): You MUST ONLY respond when the user explicitly addresses you by your name ('$pName'$altHindi) or gives a command using your name.")
+                sb.appendLine("- IGNORE ALL BACKGROUND NOISE & OTHER PEOPLE: If you hear sneezing, coughing, fan/traffic noise, TV/music, or people talking to each other WITHOUT saying '$pName'$altHindi, stay COMPLETELY SILENT — do NOT speak, do NOT say 'I didn't understand', do NOT react at all.")
+            }
             sb.appendLine("- LONG-SPEECH LISTENING RULE: If the user speaks for 1-2+ minutes continuously covering multiple points, listen completely, remember every single point they made, and give a clear, accurate, complete response addressing all of their points.")
         } else {
             sb.appendLine()

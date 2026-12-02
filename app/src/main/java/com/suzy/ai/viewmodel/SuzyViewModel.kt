@@ -289,6 +289,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     @Volatile private var toolCalledInCurrentTurn: Boolean = false
     @Volatile private var lastAiSpokenOutput: String = ""
     @Volatile private var lastAiPlaybackFinishedAtMs: Long = 0L
+    @Volatile private var lastNameMentionedAtMs: Long = 0L
     @Volatile private var latestCameraFrameB64: String? = null
     @Volatile private var lastVideoFrameHash: Int = 0
     @Volatile private var lastVideoFrameSentAtMs: Long = 0L
@@ -1477,6 +1478,14 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onAudioOutput = { pcm ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
+                if (targetSettings.respondOnlyOnNameEnabled && !toolCalledInCurrentTurn) {
+                    val userSpokenNow = userSpeechBuffer.toString().trim()
+                    val nameRecentlySaid = (SystemClock.elapsedRealtime() - lastNameMentionedAtMs) <= 15_000L
+                    val nameInCurrent = isCompanionNameMentioned(userSpokenNow, targetSettings.activePersonaName)
+                    if (!nameRecentlySaid && !nameInCurrent && !awaitingAiReplyForTurn) {
+                        return@GeminiLiveClient
+                    }
+                }
                 awaitingAiReplyForTurn = true
 
                 thinkingWatchdogJob?.cancel()
@@ -1520,6 +1529,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 val elapsedSinceAi = SystemClock.elapsedRealtime() - lastAiPlaybackFinishedAtMs
                 if (EchoGuardHelper.isLikelySelfEchoTranscript(candidate, lastAiSpokenOutput, elapsedSinceAi)) {
                     return@GeminiLiveClient
+                }
+                if (isCompanionNameMentioned(candidate, targetSettings.activePersonaName)) {
+                    lastNameMentionedAtMs = SystemClock.elapsedRealtime()
                 }
                 armTurnForAiReply()
                 userSpeechBuffer.append(spokenChunk)
@@ -1827,6 +1839,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         activeCallModelId = baseSettings.modelId
         activeCallApiKey = activeKey
         pendingWakeGreetingPrompt = initialWakePrompt
+        lastNameMentionedAtMs = if (!initialWakePrompt.isNullOrBlank()) SystemClock.elapsedRealtime() else 0L
         externalMicGuard.isSuzyActivelyRecording = true
         AnnouncerStateBridge.isLiveCallSessionActive = true
         CallAnnouncerService.stopGuard(appContext)
@@ -1989,6 +2002,25 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         }
     }
 
+    fun toggleRespondOnlyOnName() {
+        val updated = settings.value.copy(respondOnlyOnNameEnabled = !settings.value.respondOnlyOnNameEnabled)
+        viewModelScope.launch {
+            repo.saveSettings(updated)
+            hotReloadIfActive(updated)
+        }
+    }
+
+    private fun isCompanionNameMentioned(text: String, personaName: String): Boolean {
+        val l = text.lowercase(Locale.US)
+        val p = personaName.trim().lowercase(Locale.US)
+        if (p.isNotBlank() && l.contains(p)) return true
+        if (p == "suzy" || p.isBlank()) {
+            return l.contains("suzy") || l.contains("suji") || l.contains("sooji") ||
+                l.contains("susie") || l.contains("सूजी") || l.contains("सुजी") || l.contains("सुज़ी")
+        }
+        return false
+    }
+
     fun toggleCaptions() {
         val updated = settings.value.copy(captionsEnabled = !settings.value.captionsEnabled)
         viewModelScope.launch { repo.saveSettings(updated) }
@@ -2098,9 +2130,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             audioEngine.resetVadState()
         } else {
             audioEngine.clearMicMuteAndResume()
-            if (_uiState.value.state == SuzyState.SPEAKING) {
-                audioEngine.flushPlayback(immediateReopen = true)
-            }
+            audioEngine.flushPlayback(immediateReopen = true)
             // If AudioRecord had stopped due to an earlier hardware hiccup, recover live call seamlessly
             if (isSessionActive() && !audioEngine.isRecording) {
                 startSession()
@@ -2141,6 +2171,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     }
 
     fun sendQuickReaction(prompt: String) {
+        lastNameMentionedAtMs = SystemClock.elapsedRealtime()
         armTurnForAiReply()
         audioEngine.flushPlayback()
         liveClient?.sendReactionPrompt(prompt)

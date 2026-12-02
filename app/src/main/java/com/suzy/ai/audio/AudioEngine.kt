@@ -469,9 +469,9 @@ class AudioEngine(
         val bufferSize = max(minBuf * 2, 4096)
 
         val candidates = listOf(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION to "HD Voice AEC",
-            MediaRecorder.AudioSource.VOICE_RECOGNITION to "Voice Recog",
-            MediaRecorder.AudioSource.MIC to "Direct Mic"
+            MediaRecorder.AudioSource.VOICE_RECOGNITION to "Clear Voice Mic",
+            MediaRecorder.AudioSource.MIC to "Direct Mic",
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION to "HD Voice AEC"
         )
 
         for (offset in candidates.indices) {
@@ -682,9 +682,9 @@ class AudioEngine(
 
                         // DEAD-MIC / ZERO-PCM HARDWARE SELF-HEALING WATCHDOG:
                         // If OEM audio HAL delivers 35 consecutive all-zero frames (~1.4s), auto-cycle AudioSource!
-                        if (peakAbs == 0) {
+                        if (peakAbs < 12) {
                             consecutiveZeroFrames++
-                            if (consecutiveZeroFrames >= 35 && selfHealAttempts < 2) {
+                            if (consecutiveZeroFrames >= 20 && selfHealAttempts < 2) {
                                 consecutiveZeroFrames = 0
                                 selfHealAttempts++
                                 sourceIndex = (sourceIndex + 1) % 3
@@ -951,7 +951,8 @@ class AudioEngine(
 
         val now = SystemClock.elapsedRealtime()
         val chunkMs = EchoGuardHelper.computePcmDurationMs(pcmBytes.size, SAMPLE_RATE_OUT)
-        playbackDrainEndTimeMs = max(now + HAL_OUTPUT_LATENCY_MS, playbackDrainEndTimeMs) + chunkMs
+        val maxCap = now + 4500L
+        playbackDrainEndTimeMs = (max(now + HAL_OUTPUT_LATENCY_MS, playbackDrainEndTimeMs) + chunkMs).coerceAtMost(maxCap)
 
         if (playbackChannel == null || playbackJob?.isActive != true) {
             startPlayback()
