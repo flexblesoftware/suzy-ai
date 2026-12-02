@@ -1305,7 +1305,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         isLiveVoiceCall: Boolean = true,
         reconnectLines: List<String> = emptyList()
     ): SuzySettings {
-        val dynamicTemp = (0.55f + (base.expressiveness * 0.55f)).coerceIn(0.45f, 1.15f)
+        val dynamicTemp = (0.65f + (base.expressiveness * 0.45f)).coerceIn(0.65f, 1.15f)
         val activeSessionLines = if (reconnectLines.isNotEmpty()) reconnectLines else sessionTurnLines.takeLast(16)
         val composedPrompt = SuzyPersonalityEngine.buildSystemInstruction(
             settings = base,
