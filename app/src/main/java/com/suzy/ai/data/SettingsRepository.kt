@@ -42,7 +42,7 @@ data class SavedTranscript(
 data class SuzySettings(
     val apiKey: String = "",
     val backupApiKey: String = "",
-    val modelId: String = "models/gemini-3.8-live",
+    val modelId: String = "models/gemini-2.5-flash-native-audio-preview-12-2025",
     // Chat AI Providers (Groq / OpenRouter / Custom OpenAI-compatible — Gemini excluded from Chat)
     val chatProvider: String = "groq",
     val chatModelId: String = "llama-3.3-70b-versatile",
@@ -55,7 +55,6 @@ data class SuzySettings(
     val githubRepoName: String = "",
     val mandatoryUpdateGateEnabled: Boolean = true,
     val appLockEnabled: Boolean = false,
-    val fingerprintLockEnabled: Boolean = false,
     val lowEffectsMode: Boolean = false,
     val webSearchEnabled: Boolean = true,
     val webSearchProvider: String = "duckduckgo",
@@ -167,7 +166,6 @@ class SettingsRepository(private val context: Context) {
         val GITHUB_REPO = stringPreferencesKey("github_repo_v6")
         val MANDATORY_UPDATE_GATE = booleanPreferencesKey("mandatory_update_gate_v6")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled_v6")
-        val FINGERPRINT_LOCK_ENABLED = booleanPreferencesKey("fingerprint_lock_enabled_v18")
         val LOW_EFFECTS_MODE = booleanPreferencesKey("low_effects_mode_v6")
         val WEB_SEARCH_ENABLED = booleanPreferencesKey("web_search_enabled_v8")
         val WEB_SEARCH_PROVIDER = stringPreferencesKey("web_search_provider_v8")
@@ -269,7 +267,7 @@ class SettingsRepository(private val context: Context) {
         SuzySettings(
             apiKey = SecureKeyStore.decrypt(prefs[Keys.API_KEY] ?: ""),
             backupApiKey = SecureKeyStore.decrypt(prefs[Keys.BACKUP_API_KEY] ?: ""),
-            modelId = prefs[Keys.MODEL_ID]?.ifBlank { "models/gemini-3.8-live" } ?: "models/gemini-3.8-live",
+            modelId = prefs[Keys.MODEL_ID]?.ifBlank { "models/gemini-2.5-flash-native-audio-preview-12-2025" } ?: "models/gemini-2.5-flash-native-audio-preview-12-2025",
             chatProvider = prefs[Keys.CHAT_PROVIDER] ?: "groq",
             chatModelId = prefs[Keys.CHAT_MODEL_ID] ?: "llama-3.3-70b-versatile",
             groqApiKey = SecureKeyStore.decrypt(prefs[Keys.GROQ_API_KEY] ?: ""),
@@ -281,7 +279,6 @@ class SettingsRepository(private val context: Context) {
             githubRepoName = prefs[Keys.GITHUB_REPO] ?: "",
             mandatoryUpdateGateEnabled = prefs[Keys.MANDATORY_UPDATE_GATE] ?: true,
             appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
-            fingerprintLockEnabled = prefs[Keys.FINGERPRINT_LOCK_ENABLED] ?: false,
             lowEffectsMode = prefs[Keys.LOW_EFFECTS_MODE] ?: false,
             webSearchEnabled = prefs[Keys.WEB_SEARCH_ENABLED] ?: true,
             webSearchProvider = prefs[Keys.WEB_SEARCH_PROVIDER] ?: "duckduckgo",
@@ -399,7 +396,6 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.GITHUB_REPO] = settings.githubRepoName.trim()
             prefs[Keys.MANDATORY_UPDATE_GATE] = settings.mandatoryUpdateGateEnabled
             prefs[Keys.APP_LOCK_ENABLED] = settings.appLockEnabled
-            prefs[Keys.FINGERPRINT_LOCK_ENABLED] = settings.fingerprintLockEnabled
             prefs[Keys.LOW_EFFECTS_MODE] = settings.lowEffectsMode
             prefs[Keys.WEB_SEARCH_ENABLED] = settings.webSearchEnabled
             prefs[Keys.WEB_SEARCH_PROVIDER] = settings.webSearchProvider.trim().ifBlank { "duckduckgo" }

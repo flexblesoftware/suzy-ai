@@ -27,29 +27,6 @@ data class GitHubReleaseInfo(
 
 object GitHubReleaseGate {
 
-    fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean {
-        val cleanRemote = remoteTag.trim().removePrefix("v").removePrefix("V").substringBefore("-")
-        val cleanCurrent = currentVersion.trim().removePrefix("v").removePrefix("V").substringBefore("-")
-        if (cleanRemote.isBlank()) return false
-
-        val remoteParts = cleanRemote.split(".").mapNotNull { segment ->
-            segment.trim().takeWhile { it.isDigit() }.toIntOrNull()
-        }
-        val currentParts = cleanCurrent.split(".").mapNotNull { segment ->
-            segment.trim().takeWhile { it.isDigit() }.toIntOrNull()
-        }
-        if (remoteParts.isEmpty()) return false
-
-        val maxLen = maxOf(remoteParts.size, currentParts.size)
-        for (i in 0 until maxLen) {
-            val remoteNum = remoteParts.getOrElse(i) { 0 }
-            val currentNum = currentParts.getOrElse(i) { 0 }
-            if (remoteNum > currentNum) return true
-            if (remoteNum < currentNum) return false
-        }
-        return false
-    }
-
     suspend fun checkLatestRelease(owner: String, repo: String): Result<GitHubReleaseInfo> = withContext(Dispatchers.IO) {
         val cleanOwner = owner.trim()
         val cleanRepo = repo.trim()
@@ -90,7 +67,9 @@ object GitHubReleaseGate {
                     }
                 }
             }
-            val isNewer = isNewerVersion(tag, BuildConfig.VERSION_NAME)
+            val currentVer = BuildConfig.VERSION_NAME.trim().removePrefix("v")
+            val remoteVer = tag.removePrefix("v")
+            val isNewer = remoteVer.isNotBlank() && remoteVer != currentVer
             val isOptional = notes.contains("[optional]", ignoreCase = true)
 
             Result.success(

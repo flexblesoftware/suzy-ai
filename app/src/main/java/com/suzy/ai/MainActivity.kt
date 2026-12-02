@@ -10,6 +10,7 @@ import android.content.Context
 import android.media.projection.MediaProjectionManager
 import android.content.pm.PackageManager
 import android.os.Bundle
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,9 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
-import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.suzy.ai.ui.components.GlassBackground
 import com.suzy.ai.ui.components.UpdateDialog
 import com.suzy.ai.ui.screens.AppLockScreen
 import com.suzy.ai.ui.screens.HomeScreen
@@ -37,7 +36,7 @@ import com.suzy.ai.service.FloatingOrbOverlayService
 import com.suzy.ai.util.PermissionHelper
 import com.suzy.ai.viewmodel.SuzyViewModel
 
-class MainActivity : FragmentActivity() {
+class MainActivity : ComponentActivity() {
 
     private var resumeTick by mutableIntStateOf(0)
     private var pauseTick by mutableIntStateOf(0)
@@ -74,8 +73,7 @@ class MainActivity : FragmentActivity() {
                 val favouriteContacts by vm.favouriteContacts.collectAsState()
 
                 var showSettings by remember { mutableStateOf(false) }
-                val isLockGateReady by vm.isLockGateReady.collectAsState()
-                val isAppLocked by vm.isAppLocked.collectAsState()
+                var isAppUnlocked by remember { mutableStateOf(false) }
                 var mandatoryRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
                 var initialStudioSection by remember { mutableIntStateOf(0) }
                 var pendingOverlayActivation by remember { mutableStateOf(false) }
@@ -181,16 +179,11 @@ class MainActivity : FragmentActivity() {
                 )
 
                 val pendingGate = mandatoryRelease
-                if (!isLockGateReady) {
-                    GlassBackground {}
-                } else if ((settings.appLockEnabled || settings.fingerprintLockEnabled) && isAppLocked) {
+                if (settings.appLockEnabled && !isAppUnlocked) {
                     AppLockScreen(
                         expectedPin = settings.ownerPin,
                         ownerName = settings.ownerName,
-                        ownerPassphrase = settings.ownerPassphrase,
-                        fingerprintEnabled = settings.fingerprintLockEnabled,
-                        onResetPin = { newPin -> vm.updateMasterPin(newPin) },
-                        onUnlocked = { vm.unlockApp() }
+                        onUnlocked = { isAppUnlocked = true }
                     )
                 } else if (pendingGate != null) {
                     androidx.compose.material3.AlertDialog(
@@ -214,7 +207,6 @@ class MainActivity : FragmentActivity() {
                         initialStudioSection = initialStudioSection,
                         onSave = { vm.updateSettings(it) },
                         onRunCommand = { vm.executeOmniCommand(it, speakResponse = false) },
-                        onLockAppNow = { vm.lockAppNow() },
                         onBack = { showSettings = false }
                     )
                 } else {

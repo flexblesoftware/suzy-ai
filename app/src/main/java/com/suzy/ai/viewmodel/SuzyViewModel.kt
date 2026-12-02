@@ -66,7 +66,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -76,7 +75,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.sqrt
 
 enum class SuzyState {
@@ -266,28 +264,6 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     private val _uiState = MutableStateFlow(SuzyUiState())
     val uiState: StateFlow<SuzyUiState> = _uiState.asStateFlow()
 
-    private val _isLockGateReady = MutableStateFlow(false)
-    val isLockGateReady: StateFlow<Boolean> = _isLockGateReady.asStateFlow()
-
-    private val _isAppLocked = MutableStateFlow(false)
-    val isAppLocked: StateFlow<Boolean> = _isAppLocked.asStateFlow()
-
-    fun unlockApp() {
-        _isAppLocked.value = false
-    }
-
-    fun lockAppNow() {
-        _isAppLocked.value = true
-    }
-
-    fun updateMasterPin(newPin: String) {
-        val clean = newPin.filter { it.isDigit() }.take(6)
-        if (clean.length !in 4..6) return
-        viewModelScope.launch {
-            repo.saveSettings(settings.value.copy(ownerPin = clean))
-        }
-    }
-
     @Volatile
     private var sessionGeneration: Long = 0L
 
@@ -428,12 +404,6 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         registerHardwareSensors()
         refreshDeviceTelemetry()
         refreshGuardAndPermissions()
-
-        viewModelScope.launch {
-            val initialSettings = repo.settingsFlow.first()
-            _isAppLocked.value = initialSettings.appLockEnabled || initialSettings.fingerprintLockEnabled
-            _isLockGateReady.value = true
-        }
     }
 
     private fun registerHardwareSensors() {
@@ -1107,6 +1077,9 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             val showBubble = s.floatingOrbEnabled && canOverlay
             FloatingOrbOverlayService.startKeepAlive(appContext, showBubbleNow = showBubble)
         }
+        // CRITICAL MIC COEXISTENCE FIX:
+        // Release background wake-word microphone whenever user leaves Suzy for Gemini, ChatGPT, WhatsApp, etc.
+        // Floating Mini-ORB stays 100% alive over other apps for 1-tap voice commands without blocking other apps' mics!
         if (!isSessionActive()) {
             CallAnnouncerService.stopGuard(appContext)
             audioEngine.abandonAudioFocus()
@@ -1356,15 +1329,6 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
     }
 
     private fun createClientForGeneration(gen: Long, targetSettings: SuzySettings): GeminiLiveClient {
-        val cancelledToolCallIds = ConcurrentHashMap.newKeySet<String>()
-        fun sendToolResponseIfActive(callId: String, name: String, result: String): Boolean {
-            if (gen != sessionGeneration) return false
-            if (cancelledToolCallIds.remove(callId)) return false
-            val client = liveClient ?: return false
-            armTurnForAiReply()
-            client.sendToolResponse(callId, name, result)
-            return true
-        }
         return GeminiLiveClient(
             onConnected = {
                 if (gen != sessionGeneration) return@GeminiLiveClient
@@ -1561,105 +1525,75 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             },
             onToolCall = { callId: String, name: String, args: JSONObject ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
-                if (cancelledToolCallIds.remove(callId)) return@GeminiLiveClient
                 toolCalledInCurrentTurn = true
                 if (name.equals("web_search", ignoreCase = true)) {
                     val q = args.optString("query").trim()
                     _uiState.update { it.copy(toolFeedback = "Agent searching web: $q") }
                     viewModelScope.launch {
-                        val toolOut = try {
-                            val s = settings.value
-                            val res = WebSearchClient.search(q, s.webSearchProvider, s.webSearchApiKey)
-                            res.fold(
-                                onSuccess = { r ->
-                                    if (r.results.isEmpty()) "No web results found for $q"
-                                    else r.results.take(3).joinToString(" | ") { "${it.title}: ${it.snippet}" }
-                                },
-                                onFailure = { "Web search error: ${it.message}" }
-                            )
-                        } catch (t: Throwable) {
-                            "Web search error: ${t.message ?: "unknown error"}"
-                        }
-                        if (gen == sessionGeneration && !cancelledToolCallIds.contains(callId)) {
-                            _uiState.update { it.copy(toolFeedback = "Web Search complete") }
-                        }
-                        sendToolResponseIfActive(callId, name, toolOut)
+                        val s = settings.value
+                        val res = WebSearchClient.search(q, s.webSearchProvider, s.webSearchApiKey)
+                        val toolOut = res.fold(
+                            onSuccess = { r ->
+                                if (r.results.isEmpty()) "No web results found for $q"
+                                else r.results.take(3).joinToString(" | ") { "${it.title}: ${it.snippet}" }
+                            },
+                            onFailure = { "Web search error: ${it.message}" }
+                        )
+                        _uiState.update { it.copy(toolFeedback = "Web Search complete") }
+                        if (gen == sessionGeneration) { armTurnForAiReply(); liveClient?.sendToolResponse(callId, name, toolOut) }
                     }
                     return@GeminiLiveClient
                 }
                 if (name.equals("watch_screen", ignoreCase = true) || name.equals("analyze_screen", ignoreCase = true)) {
                     val keepWatching = args.optBoolean("enable_continuous", true)
                     viewModelScope.launch {
-                        if (gen != sessionGeneration || cancelledToolCallIds.contains(callId)) return@launch
-                        val toolOut = try {
-                            toggleScreenVision(keepWatching)
-                            val dump = SuzyAccessibilityService.dumpVisibleScreenContext()
-                            "Screen Vision Active.\n$dump"
-                        } catch (t: Throwable) {
-                            "Screen Vision error: ${t.message ?: "unavailable"}"
+                        toggleScreenVision(keepWatching)
+                        val dump = SuzyAccessibilityService.dumpVisibleScreenContext()
+                        val jpeg = SuzyAccessibilityService.captureScreenJpegBase64()
+                        if (!jpeg.isNullOrBlank() && gen == sessionGeneration) {
+                            liveClient?.sendImageFrame(jpeg)
                         }
-                        if (sendToolResponseIfActive(callId, name, toolOut) && gen == sessionGeneration) {
-                            val jpeg = SuzyAccessibilityService.captureScreenJpegBase64()
-                            if (!jpeg.isNullOrBlank() && gen == sessionGeneration) {
-                                liveClient?.sendImageFrame(jpeg)
-                            }
+                        if (gen == sessionGeneration) {
+                            armTurnForAiReply(); liveClient?.sendToolResponse(callId, name, "Screen Vision Active.\n$dump")
                         }
                     }
                     return@GeminiLiveClient
                 }
                 if (name.equals("tap_on_screen", ignoreCase = true)) {
                     val target = args.optString("target_text").trim()
-                    val res = try {
-                        suzyTools.performAccessibilityAction("click_text", target)
-                    } catch (t: Throwable) {
-                        "Tap failed: ${t.message ?: "error"}"
-                    }
-                    if (gen == sessionGeneration) {
-                        _uiState.update { it.copy(toolFeedback = res) }
-                    }
-                    sendToolResponseIfActive(callId, name, res)
+                    val res = suzyTools.performAccessibilityAction("click_text", target)
+                    _uiState.update { it.copy(toolFeedback = res) }
+                    armTurnForAiReply(); liveClient?.sendToolResponse(callId, name, res)
                     return@GeminiLiveClient
                 }
                 if (name.equals("get_current_location", ignoreCase = true)) {
                     _uiState.update { it.copy(toolFeedback = "Agent checking location...") }
                     viewModelScope.launch {
-                        val toolOut = try {
-                            val res = LocationHelper.fetchCurrentLocation(appContext)
-                            res.fold(
-                                onSuccess = { snap -> "${snap.addressLine} (accuracy ±${snap.accuracyMeters.toInt()}m)" },
-                                onFailure = { "Location unavailable: ${it.message}" }
-                            )
-                        } catch (t: Throwable) {
-                            "Location unavailable: ${t.message ?: "error"}"
-                        }
-                        if (gen == sessionGeneration && !cancelledToolCallIds.contains(callId)) {
-                            _uiState.update { it.copy(toolFeedback = toolOut) }
-                        }
-                        sendToolResponseIfActive(callId, name, toolOut)
+                        val res = LocationHelper.fetchCurrentLocation(appContext)
+                        val toolOut = res.fold(
+                            onSuccess = { snap -> "${snap.addressLine} (accuracy ±${snap.accuracyMeters.toInt()}m)" },
+                            onFailure = { "Location unavailable: ${it.message}" }
+                        )
+                        _uiState.update { it.copy(toolFeedback = toolOut) }
+                        if (gen == sessionGeneration) { armTurnForAiReply(); liveClient?.sendToolResponse(callId, name, toolOut) }
                     }
                     return@GeminiLiveClient
                 }
-                val result = try {
-                    if (name.equals("execute_omni_command", ignoreCase = true) || name.equals("execute_jarvis_macro_chain", ignoreCase = true)) {
-                        val cmd = args.optString("command_chain").ifBlank { args.optString("command") }.ifBlank { args.optString("query") }
-                        executeOmniCommand(cmd, speakResponse = false).ifBlank { "Command processed: $cmd" }
+                val result = if (name.equals("execute_omni_command", ignoreCase = true) || name.equals("execute_jarvis_macro_chain", ignoreCase = true)) {
+                    val cmd = args.optString("command_chain").ifBlank { args.optString("command") }.ifBlank { args.optString("query") }
+                    executeOmniCommand(cmd, speakResponse = false).ifBlank { "Command processed: $cmd" }
+                } else {
+                    val directRes = suzyTools.executeTool(name, args)
+                    if (directRes != "Executed $name") {
+                        directRes
                     } else {
-                        val directRes = suzyTools.executeTool(name, args)
-                        if (directRes != "Executed $name") {
-                            directRes
-                        } else {
-                            val queryArg = args.optString("query").ifBlank { args.optString("command") }
-                            executeOmniCommand(queryArg, speakResponse = false).ifBlank { directRes }
-                        }
+                        val queryArg = args.optString("query").ifBlank { args.optString("command") }
+                        executeOmniCommand(queryArg, speakResponse = false).ifBlank { directRes }
                     }
-                } catch (t: Throwable) {
-                    "Tool execution failed: ${t.message ?: "unknown error"}"
                 }
-                if (gen == sessionGeneration) {
-                    refreshDeviceTelemetry()
-                    _uiState.update { it.copy(toolFeedback = result) }
-                }
-                sendToolResponseIfActive(callId, name, result)
+                refreshDeviceTelemetry()
+                _uiState.update { it.copy(toolFeedback = result) }
+                armTurnForAiReply(); liveClient?.sendToolResponse(callId, name, result)
             },
             onInterrupted = {
                 if (gen != sessionGeneration) return@GeminiLiveClient
@@ -1784,24 +1718,6 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                             amplitude = 0f
                         )
                     } else cur
-                }
-            },
-            onToolCallCancelled = { cancelledIds ->
-                if (gen != sessionGeneration) return@GeminiLiveClient
-                cancelledToolCallIds.addAll(cancelledIds)
-                thinkingWatchdogJob?.cancel()
-                awaitingAiReplyForTurn = false
-                receivedAudioInCurrentTurn = false
-                suppressedDuplicateTurnActive = false
-                val activeName = targetSettings.activePersonaName
-                _uiState.update { cur ->
-                    val isThinking = cur.state == SuzyState.THINKING
-                    cur.copy(
-                        state = if (isThinking) SuzyState.LISTENING else cur.state,
-                        statusText = if (isThinking) "$activeName is listening..." else cur.statusText,
-                        amplitude = if (isThinking) 0.04f else cur.amplitude,
-                        toolFeedback = if (cancelledIds.isNotEmpty()) "Tool cancelled (${cancelledIds.size}) — listening" else cur.toolFeedback
-                    )
                 }
             }
         )

@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
@@ -60,7 +59,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -69,17 +67,14 @@ import com.suzy.ai.BuildConfig
 import com.suzy.ai.data.SuzyCatalog
 import com.suzy.ai.data.SuzySettings
 import androidx.compose.runtime.rememberCoroutineScope
-import com.suzy.ai.network.GeminiLiveClient
 import com.suzy.ai.network.OpenAiCompatChatClient
 import com.suzy.ai.network.WebSearchClient
 import com.suzy.ai.security.SecureKeyStore
 import com.suzy.ai.tools.ToolRegistry
 import com.suzy.ai.update.GitHubReleaseGate
 import kotlinx.coroutines.launch
-import com.suzy.ai.ui.components.BiometricLockControls
 import com.suzy.ai.ui.components.GlassBackground
 import com.suzy.ai.ui.components.GlassCard
-import com.suzy.ai.ui.components.sanitizeNumericPin
 import com.suzy.ai.ui.theme.NeonCyan
 import com.suzy.ai.ui.theme.NeonPink
 import com.suzy.ai.ui.theme.NeonPurple
@@ -103,7 +98,6 @@ fun SettingsScreen(
     onSave: (SuzySettings) -> Unit,
     onBack: () -> Unit,
     onRunCommand: (String) -> Unit = {},
-    onLockAppNow: () -> Unit = {},
     initialStudioSection: Int = 0
 ) {
     val context = LocalContext.current
@@ -112,8 +106,6 @@ fun SettingsScreen(
     var chatTestStatus by remember { mutableStateOf("") }
     var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
     var isTestingChat by remember { mutableStateOf(false) }
-    var liveTestStatus by remember { mutableStateOf("") }
-    var isTestingLive by remember { mutableStateOf(false) }
 
     BackHandler {
         if (activeSection != 0) activeSection = 0 else onBack()
@@ -135,7 +127,6 @@ fun SettingsScreen(
     var githubRepoName by remember(current) { mutableStateOf(current.githubRepoName) }
     var mandatoryUpdateGate by remember(current) { mutableStateOf(current.mandatoryUpdateGateEnabled) }
     var appLockEnabled by remember(current) { mutableStateOf(current.appLockEnabled) }
-    var fingerprintLockEnabled by remember(current) { mutableStateOf(current.fingerprintLockEnabled) }
     var lowEffectsMode by remember(current) { mutableStateOf(current.lowEffectsMode) }
     var webSearchEnabled by remember(current) { mutableStateOf(current.webSearchEnabled) }
     var webSearchProvider by remember(current) { mutableStateOf(current.webSearchProvider) }
@@ -220,7 +211,6 @@ fun SettingsScreen(
                 githubRepoName = githubRepoName,
                 mandatoryUpdateGateEnabled = mandatoryUpdateGate,
                 appLockEnabled = appLockEnabled,
-                fingerprintLockEnabled = fingerprintLockEnabled,
                 lowEffectsMode = lowEffectsMode,
                 webSearchEnabled = webSearchEnabled,
                 webSearchProvider = webSearchProvider,
@@ -296,7 +286,7 @@ fun SettingsScreen(
         StudioCategory(4, "10. ORB, Theme & HUD Customizer", "6 ORB Shaders, ORB Colors, 6 UI Skins & Low-Effects", Icons.Rounded.Palette, Color(0xFFF59E0B)),
         StudioCategory(5, "11. Wake-Word & Sensors Lab", "Custom Wake Phrase, Shake-to-Call & Flip-to-Mute", Icons.Rounded.Hearing, Color(0xFF34D399)),
         StudioCategory(6, "12. Call & Notification Alerts Studio", "Gemini Call Voice, Repeat Count, OTP & Lock Guard", Icons.Rounded.NotificationsActive, NeonCyan),
-        StudioCategory(7, "13. Owner Mode & Command Confirmations", "Command Confirmation Gate, Fingerprint & PIN Lock, Media/Call Shields", Icons.Rounded.Security, Color(0xFFEF4444)),
+        StudioCategory(7, "13. Owner Mode & Command Confirmations", "Command Confirmation Gate, PIN Lock, Media/Call Shields", Icons.Rounded.Security, Color(0xFFEF4444)),
         StudioCategory(8, "14. Smart Triggers & About", "Charger/Battery Rules, Thermal Alert, Version Info", Icons.Rounded.BugReport, NeonPurple),
         StudioCategory(9, "15. All-In-One Permission Manager", "Complete 15-Permission Auditor, DND, Write Settings & Fix-All", Icons.Rounded.Security, Color(0xFF34D399)),
         StudioCategory(10, "16. Accessibility & Hardware Test Deck", "Mobile Data, Hotspot, Wi-Fi, Lock Screen & Screenshot", Icons.Rounded.AutoAwesome, NeonCyan)
@@ -304,8 +294,6 @@ fun SettingsScreen(
 
     val modelPresets = listOf(
         "Gemini 3.8 Live" to "models/gemini-3.8-live",
-        "Gemini 3.8 Thinking" to "models/gemini-3.8-live-extended-thinking",
-        "Gemini 3.1 Flash Live" to "models/gemini-3.1-flash-live-preview",
         "Gemini 2.5 Live" to "models/gemini-2.5-flash-native-audio-preview-12-2025",
         "Gemini 2.0 Live" to "models/gemini-2.0-flash-live-001"
     )
@@ -579,14 +567,7 @@ fun SettingsScreen(
                                 Text("Select Live Voice Model", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                                     modelPresets.forEach { (label, id) ->
-                                        FilterChip(
-                                            selected = modelId.equals(id, true),
-                                            onClick = {
-                                                modelId = id
-                                                liveTestStatus = ""
-                                            },
-                                            label = { Text(label, fontSize = 11.sp) }
-                                        )
+                                        FilterChip(selected = modelId.equals(id, true), onClick = { modelId = id }, label = { Text(label, fontSize = 11.sp) })
                                     }
                                 }
                                 OutlinedTextField(
@@ -596,48 +577,6 @@ fun SettingsScreen(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                Button(
-                                    onClick = {
-                                        isTestingLive = true
-                                        liveTestStatus = "Testing Gemini Live handshake..."
-                                        val previewSettings = current.copy(
-                                            apiKey = apiKey,
-                                            backupApiKey = backupApiKey,
-                                            modelId = modelId,
-                                            voiceName = voiceName
-                                        )
-                                        scope.launch {
-                                            val res = GeminiLiveClient.testLiveHandshake(previewSettings)
-                                            isTestingLive = false
-                                            liveTestStatus = res.fold(
-                                                onSuccess = { "OK: $it" },
-                                                onFailure = { "Error: ${it.message}" }
-                                            )
-                                        }
-                                    },
-                                    enabled = !isTestingLive,
-                                    colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = if (isTestingLive) "TESTING HANDSHAKE..." else "TEST GEMINI LIVE HANDSHAKE",
-                                        color = Color.Black,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                if (liveTestStatus.isNotBlank()) {
-                                    Text(
-                                        text = liveTestStatus,
-                                        color = when {
-                                            liveTestStatus.startsWith("OK") -> Color(0xFF34D399)
-                                            isTestingLive || liveTestStatus.startsWith("Testing") -> NeonCyan
-                                            else -> Color(0xFFEF4444)
-                                        },
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
                             }
                         }
                     }
@@ -1147,39 +1086,17 @@ fun SettingsScreen(
                                 OutlinedTextField(value = ownerName, onValueChange = { ownerName = it }, label = { Text("Owner Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 OutlinedTextField(value = ownerNickname, onValueChange = { ownerNickname = it }, label = { Text("Boss / Owner Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 OutlinedTextField(value = ownerPassphrase, onValueChange = { ownerPassphrase = it }, label = { Text("Secret Voice Passphrase") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                OutlinedTextField(
-                                    value = ownerPin,
-                                    onValueChange = { ownerPin = sanitizeNumericPin(it) },
-                                    label = { Text("Master Owner PIN (4–6 digits)") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                    trailingIcon = {
-                                        IconButton(onClick = { showKey = !showKey }) {
-                                            Icon(if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null)
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                OutlinedTextField(value = ownerPin, onValueChange = { ownerPin = it.take(6) }, label = { Text("Master Owner PIN") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 OutlinedTextField(value = stealthCodeword, onValueChange = { stealthCodeword = it }, label = { Text("Stealth Panic Codeword") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                BiometricLockControls(
-                                    appLockEnabled = appLockEnabled,
-                                    fingerprintLockEnabled = fingerprintLockEnabled,
-                                    ownerName = ownerName.ifBlank { current.ownerName },
-                                    currentPin = ownerPin,
-                                    onLockSettingsChanged = { appLock, fpLock, newPin ->
-                                        appLockEnabled = appLock
-                                        fingerprintLockEnabled = fpLock
-                                        if (newPin != null) {
-                                            ownerPin = newPin
-                                        }
-                                        commitAll()
-                                    },
-                                    onLockAppNow = {
-                                        commitAll()
-                                        onLockAppNow()
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("App Privacy PIN Lock on Launch  [NEW]", color = Color(0xFF34D399), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("Require Master PIN whenever Suzy AI opens", color = TextSecondary, fontSize = 11.sp)
                                     }
-                                )
+                                    Switch(checked = appLockEnabled, onCheckedChange = { appLockEnabled = it })
+                                }
                                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text("Require Confirmation for App Uninstall / High-Risk Commands  [NEW]", color = NeonCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -1187,9 +1104,7 @@ fun SettingsScreen(
                                     }
                                     Switch(checked = requireCommandConfirmation, onCheckedChange = { requireCommandConfirmation = it })
                                 }
-                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Strict Owner-Only Command Lock", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("Strict Owner-Only Command Lock", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                         Text("Sensitive commands sirf Owner Passphrase/PIN se chalenge", color = TextSecondary, fontSize = 11.sp)
                                     }
                                     Switch(checked = ownerStrict, onCheckedChange = { ownerStrict = it })

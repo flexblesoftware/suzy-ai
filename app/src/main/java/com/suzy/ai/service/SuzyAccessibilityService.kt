@@ -282,6 +282,7 @@ class SuzyAccessibilityService : AccessibilityService() {
                 if (root != null) {
                     val pkg = root.packageName?.toString().orEmpty()
                     if (!expectedPackageKeyword.isNullOrBlank() && !pkg.contains(expectedPackageKeyword, ignoreCase = true)) {
+                        // User left the target app (e.g. Play Store / Installer) — stop immediately so we NEVER click random screens!
                         return
                     }
                     for (kw in keywords) {

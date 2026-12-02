@@ -98,7 +98,7 @@ if os.path.exists(manifest_path):
 
     # Remove any older FloatingOrbOverlayService declaration so re-runs stay clean & SDK-compatible
     xml = re.sub(
-        r'\s*<service\b[^>]*android:name="\.service\.FloatingOrbOverlayService"[^>]*?(?:/>|>[\s\S]*?</service>)',
+        r'\s*<service[^>]*android:name="\.service\.FloatingOrbOverlayService"[\s\S]*?(?:/>|</service>)',
         '',
         xml
     )

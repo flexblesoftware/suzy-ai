@@ -8,7 +8,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
 
 object DataBackupManager {
 
@@ -112,10 +111,7 @@ object DataBackupManager {
     data class ParsedBackupData(
         val memories: List<Pair<String, String>>,
         val tasks: List<String>,
-        val notes: List<Triple<String, String, String>>,
-        val finance: List<FinanceEntryItem> = emptyList(),
-        val preferredPersona: String? = null,
-        val preferredLiveModel: String? = null
+        val notes: List<Triple<String, String, String>>
     )
 
     fun parseBackupJson(rawJson: String): Result<ParsedBackupData> {
@@ -151,50 +147,7 @@ object DataBackupManager {
                     if (t.isNotBlank()) noteList.add(Triple(k, t, b))
                 }
             }
-            val financeList = mutableListOf<FinanceEntryItem>()
-            val finArr = root.optJSONArray("finance")
-            if (finArr != null) {
-                for (i in 0 until finArr.length()) {
-                    val o = finArr.optJSONObject(i) ?: continue
-                    val kind = o.optString("kind", "EXPENSE").trim().ifBlank { "EXPENSE" }
-                    val title = o.optString("title").trim()
-                    val amount = o.optDouble("amountInr", 0.0)
-                    val settled = o.optBoolean("settled", false)
-                    if (title.isNotBlank() && !amount.isNaN() && !amount.isInfinite()) {
-                        financeList.add(
-                            FinanceEntryItem(
-                                id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
-                                kind = kind,
-                                title = title,
-                                personOrCategory = o.optString("personOrCategory", "General"),
-                                amountInr = amount,
-                                dueDateOrNote = o.optString("dueDateOrNote", ""),
-                                settled = settled
-                            )
-                        )
-                    }
-                }
-            }
-            val prefs = root.optJSONObject("preferences")
-            val preferredPersona = prefs?.takeIf { !it.isNull("activePersonaName") }
-                ?.optString("activePersonaName")
-                ?.trim()
-                ?.takeIf { it.isNotBlank() }
-            val preferredLiveModel = prefs?.takeIf { !it.isNull("liveModelId") }
-                ?.optString("liveModelId")
-                ?.trim()
-                ?.takeIf { it.isNotBlank() }
-
-            Result.success(
-                ParsedBackupData(
-                    memories = memList,
-                    tasks = taskList,
-                    notes = noteList,
-                    finance = financeList,
-                    preferredPersona = preferredPersona,
-                    preferredLiveModel = preferredLiveModel
-                )
-            )
+            Result.success(ParsedBackupData(memList, taskList, noteList))
         } catch (e: Exception) {
             Result.failure(e)
         }
