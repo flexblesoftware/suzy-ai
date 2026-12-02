@@ -81,7 +81,7 @@ class SuzyPhase4UnitTests {
             apiKey = "SECRET_GEMINI_KEY_123",
             groqApiKey = "SECRET_GROQ_KEY_456",
             webSearchApiKey = "SECRET_SEARCH_789",
-            ownerPin = "9999",
+            ownerPin = "847291",
             ownerPassphrase = "topsecret"
         )
         val json = DataBackupManager.buildSecretFreeBackupJson(
@@ -94,7 +94,7 @@ class SuzyPhase4UnitTests {
         assertFalse(json.contains("SECRET_GEMINI_KEY_123"))
         assertFalse(json.contains("SECRET_GROQ_KEY_456"))
         assertFalse(json.contains("SECRET_SEARCH_789"))
-        assertFalse(json.contains("9999"))
+        assertFalse(json.contains("847291"))
         assertFalse(json.contains("topsecret"))
     }
 
