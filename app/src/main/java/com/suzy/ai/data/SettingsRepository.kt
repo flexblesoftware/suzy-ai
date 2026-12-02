@@ -384,7 +384,7 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[Keys.API_KEY] = SecureKeyStore.encrypt(settings.apiKey.trim())
             prefs[Keys.BACKUP_API_KEY] = SecureKeyStore.encrypt(settings.backupApiKey.trim())
-            prefs[Keys.MODEL_ID] = settings.modelId.trim().ifBlank { "models/gemini-3.8-live" }
+            prefs[Keys.MODEL_ID] = settings.modelId.trim().ifBlank { "models/gemini-2.5-flash-native-audio-preview-12-2025" }
             prefs[Keys.CHAT_PROVIDER] = settings.chatProvider.trim().ifBlank { "groq" }
             prefs[Keys.CHAT_MODEL_ID] = settings.chatModelId.trim().ifBlank { "llama-3.3-70b-versatile" }
             prefs[Keys.GROQ_API_KEY] = SecureKeyStore.encrypt(settings.groqApiKey.trim())

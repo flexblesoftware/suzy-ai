@@ -146,14 +146,15 @@ class GeminiLiveClient(
     private fun tryNextFallbackOrError(reason: String) {
         cancelWatchdog()
         val s = lastSettings
-        // If Google rejected an optional extended config field (e.g. thinkingConfig) on the user's selected model,
-        // retry ONCE on the EXACT SAME model with clean core config (zero model substitution!)
-        if (currentTier == 0 && s != null && (reason.contains("thinkingConfig", ignoreCase = true) || reason.contains("Invalid JSON", ignoreCase = true) || reason.contains("1007"))) {
-            connect(s, tier = 99)
-            return
+        if (s != null) {
+            when (currentTier) {
+                0 -> { connect(s, tier = 99); return }
+                99 -> { connect(s, tier = 2); return }
+                2 -> { connect(s, tier = 3); return }
+            }
         }
         val modelUsed = activeModelUsed.ifBlank { "selected model" }
-        onError("Live Voice handshake failed on '$modelUsed' ($reason). Check your Gemini API key or select models/gemini-2.5-flash-native-audio-preview-12-2025 in Settings > 2. Gemini Live Voice Studio.")
+        onError("Live Voice handshake failed on '$modelUsed' ($reason). Check your Gemini API key in Settings.")
     }
 
     private fun cancelWatchdog() {
