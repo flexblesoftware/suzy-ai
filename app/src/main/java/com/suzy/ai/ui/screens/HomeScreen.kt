@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -307,7 +311,7 @@ fun HomeScreen(
     )
 
     GlassBackground {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
             val isCallLive = uiState.state == SuzyState.CONNECTING ||
                 uiState.state == SuzyState.RECONNECTING ||
                 uiState.state == SuzyState.LISTENING ||
@@ -680,7 +684,15 @@ private fun OrbTab(
                 SuzyOrb(
                     state = uiState.state,
                     amplitude = uiState.amplitude,
-                    orbSize = if (settings.layoutMode == "zen") 270.dp else if (isActive && settings.captionsEnabled) 205.dp else 235.dp,
+                    orbSize = run {
+                        val sh = LocalConfiguration.current.screenHeightDp
+                        when {
+                            settings.layoutMode == "zen" -> if (sh < 700) 210.dp else 260.dp
+                            sh < 680 -> if (isActive && settings.captionsEnabled) 145.dp else 170.dp
+                            sh < 780 -> if (isActive && settings.captionsEnabled) 175.dp else 205.dp
+                            else -> if (isActive && settings.captionsEnabled) 200.dp else 230.dp
+                        }
+                    },
                     orbStyle = settings.orbStyle,
                     primaryColor = orbPrimary,
                     secondaryColor = orbSecondary,
@@ -954,7 +966,7 @@ private fun OrbTab(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .height(52.dp)
-                        .width(180.dp)
+                        .width(if (LocalConfiguration.current.screenWidthDp < 360) 152.dp else 180.dp)
                         .clip(RoundedCornerShape(32.dp))
                         .background(
                             if (isActive) Brush.horizontalGradient(listOf(Color(0xFFDC2626), Color(0xFFEC4899)))

@@ -54,15 +54,15 @@ class GeminiLiveClient(
 
     private var setupWatchdog: Runnable? = null
 
-    private fun resolveTierConfig(baseModelId: String, tier: Int): Pair<String, Boolean> {
-        val clean = baseModelId.trim().ifBlank { "models/gemini-2.5-flash-native-audio-preview-12-2025" }
+    private fun resolveTierConfig(baseModelId: String, tier: Int): Triple<String, Boolean, String> {
+        val clean = baseModelId.trim().ifBlank { "models/gemini-3.8-live" }
         val normalized = if (clean.startsWith("models/")) clean else "models/$clean"
         return when (tier) {
-            0 -> normalized to true
-            99 -> normalized to false
-            1 -> "models/gemini-2.5-flash-native-audio-preview-12-2025" to true
-            2 -> "models/gemini-2.5-flash-native-audio-preview-12-2025" to false
-            else -> "models/gemini-2.0-flash-live-001" to false
+            0 -> Triple(normalized, true, "v1beta")
+            1 -> Triple(normalized, false, "v1beta")
+            2 -> Triple("models/gemini-3.8-live", false, "v1beta")
+            3 -> Triple("models/gemini-3.8-live", false, "v1alpha")
+            else -> Triple("models/gemini-2.5-flash-native-audio-preview-12-2025", false, "v1beta")
         }
     }
 
@@ -75,11 +75,11 @@ class GeminiLiveClient(
         currentTier = tier
         lastSettings = settings
 
-        val (targetModel, useExtendedConfig) = resolveTierConfig(settings.modelId, tier)
+        val (targetModel, useExtendedConfig, apiVer) = resolveTierConfig(settings.modelId, tier)
         activeModelUsed = targetModel
 
         val apiKey = settings.apiKey.trim()
-        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
+        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.$apiVer.GenerativeService.BidiGenerateContent?key=$apiKey"
         val request = Request.Builder().url(url).build()
 
         // 7-second watchdog: if Google server silently hangs on an invalid model (like 3.8-live), auto-fallback!
@@ -146,15 +146,12 @@ class GeminiLiveClient(
     private fun tryNextFallbackOrError(reason: String) {
         cancelWatchdog()
         val s = lastSettings
-        if (s != null) {
-            when (currentTier) {
-                0 -> { connect(s, tier = 99); return }
-                99 -> { connect(s, tier = 2); return }
-                2 -> { connect(s, tier = 3); return }
-            }
+        if (s != null && currentTier < 4) {
+            connect(s, tier = currentTier + 1)
+            return
         }
         val modelUsed = activeModelUsed.ifBlank { "selected model" }
-        onError("Live Voice handshake failed on '$modelUsed' ($reason). Check your Gemini API key in Settings.")
+        onError("Live Voice handshake failed on '$modelUsed' ($reason). Check your Gemini API key in Settings > 2. Gemini Live Voice Studio.")
     }
 
     private fun cancelWatchdog() {
@@ -178,7 +175,7 @@ class GeminiLiveClient(
                 put("generationConfig", JSONObject().apply {
                     put("responseModalities", JSONArray().put("AUDIO"))
                     put("temperature", settings.temperature.toDouble())
-                    if (useExtendedConfig && modelName.contains("2.5", ignoreCase = true)) {
+                    if (useExtendedConfig && modelName.contains("2.5", ignoreCase = true) && !modelName.contains("3.8", ignoreCase = true)) {
                         put("thinkingConfig", JSONObject().apply {
                             put("thinkingBudget", 0)
                         })
@@ -203,7 +200,7 @@ class GeminiLiveClient(
                         put("activityHandling", if (settings.bargeInEnabled) "START_OF_ACTIVITY_INTERRUPTS" else "NO_INTERRUPTION")
                     })
                 }
-                if (currentTier <= 2 || currentTier == 99) {
+                if (currentTier <= 4) {
                     put("inputAudioTranscription", JSONObject())
                     put("outputAudioTranscription", JSONObject())
                 }
