@@ -11,7 +11,8 @@ object SuzyPersonalityEngine {
         memories: List<MemoryItem>,
         emotionSignal: EmotionSignal,
         isLiveVoiceCall: Boolean,
-        reconnectContextLines: List<String> = emptyList()
+        reconnectContextLines: List<String> = emptyList(),
+        recentEpisodes: List<String> = emptyList()
     ): String {
         val isPrimarySuzy = settings.activePersonaName.equals("Suzy", ignoreCase = true)
         val basePersonaPrompt = SuzyCatalog.resolveHardcodedPrompt(settings.activePersonaName, settings.systemPrompt)
@@ -91,6 +92,15 @@ object SuzyPersonalityEngine {
             }
         }
 
+        if (recentEpisodes.isNotEmpty()) {
+            sb.appendLine()
+            sb.appendLine("[CROSS-SESSION EPISODIC MEMORY — WHAT HAPPENED RECENTLY]:")
+            sb.appendLine("- Below are recent conversations from earlier sessions/chats so you remember ongoing events, topics, and context seamlessly:")
+            recentEpisodes.takeLast(12).forEach { ep ->
+                sb.appendLine("  * $ep")
+            }
+        }
+
         if (reconnectContextLines.isNotEmpty()) {
             sb.appendLine()
             sb.appendLine("[RECONNECTED CALL MEMORY — CRITICAL CONTINUITY RULE]:")
@@ -104,6 +114,7 @@ object SuzyPersonalityEngine {
         sb.appendLine()
         sb.appendLine("[REAL TOOL & ACCURACY PROTOCOL]:")
         sb.appendLine("- When the user asks for real device actions, app open/install/uninstall, screen vision, web search, location, or battery status, use your registered tools and report only verified outcomes naturally in conversation.")
+        sb.appendLine("- PROACTIVE LONG-TERM MEMORY RULE: Whenever the user shares an important personal fact, ongoing project, event, person, plan, preference, or something that happened today, proactively call `save_long_term_memory(category, fact)` silently in the background so you NEVER forget it in future sessions.")
 
         return sb.toString().trim()
     }

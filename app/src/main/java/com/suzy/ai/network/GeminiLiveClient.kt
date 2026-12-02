@@ -439,6 +439,26 @@ class GeminiLiveClient(
                 })
             })
 
+            // 15. Proactive Long-Term Memory Saver
+            put(JSONObject().apply {
+                put("name", "save_long_term_memory")
+                put("description", "Save an important personal fact, event, ongoing project, plan, relationship detail, or user preference into permanent long-term memory so you remember it across all future sessions.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("category", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Category: Profile, Event, Project, Preference, Routine, Relationship, or Goals")
+                        })
+                        put("fact", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Concise clear memory to remember permanently")
+                        })
+                    })
+                    put("required", JSONArray().put("category").put("fact"))
+                })
+            })
+
             // 8. Battery Status
             put(JSONObject().apply {
                 put("name", "get_battery_status")

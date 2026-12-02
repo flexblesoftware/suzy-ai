@@ -880,6 +880,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                 preExecutedCommandSummary = executedSummary,
                 tools = suzyTools,
                 onExecuteDeviceCommand = { cmd -> executeOmniCommand(cmd, speakResponse = false) },
+                onSaveMemory = { cat, fact -> viewModelScope.launch { repo.addMemory(cat, fact, pinned = false) } },
                 onToken = { tok ->
                     _uiState.update { cur -> cur.copy(streamingChatText = cur.streamingChatText + tok) }
                 }
@@ -1283,18 +1284,36 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         _uiState.update { it.copy(callDurationSec = 0L) }
     }
 
+    private fun buildCrossSessionEpisodes(isGuestMode: Boolean): List<String> {
+        if (isGuestMode) return emptyList()
+        val episodes = mutableListOf<String>()
+        transcripts.value.take(3).reversed().forEach { tx ->
+            val snippet = tx.dialogue.lines().takeLast(4).joinToString(" | ").take(320)
+            if (snippet.isNotBlank()) {
+                episodes.add("[Past Voice Call ${tx.dateTime}]: $snippet")
+            }
+        }
+        chatMessages.value.takeLast(6).forEach { msg ->
+            val who = if (msg.role == "user") settings.value.ownerName else msg.personaName
+            episodes.add("[Chat ${msg.timestamp}] $who: ${msg.text.take(180)}")
+        }
+        return episodes
+    }
+
     private fun buildEnrichedSettings(
         base: SuzySettings,
         isLiveVoiceCall: Boolean = true,
         reconnectLines: List<String> = emptyList()
     ): SuzySettings {
         val dynamicTemp = (0.55f + (base.expressiveness * 0.55f)).coerceIn(0.45f, 1.15f)
+        val activeSessionLines = if (reconnectLines.isNotEmpty()) reconnectLines else sessionTurnLines.takeLast(16)
         val composedPrompt = SuzyPersonalityEngine.buildSystemInstruction(
             settings = base,
             memories = memories.value,
             emotionSignal = currentEmotionSignal,
             isLiveVoiceCall = isLiveVoiceCall,
-            reconnectContextLines = reconnectLines
+            reconnectContextLines = activeSessionLines,
+            recentEpisodes = buildCrossSessionEpisodes(base.guestModeActive)
         )
         return base.copy(
             systemPrompt = composedPrompt,
@@ -1325,6 +1344,10 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
         )
         viewModelScope.launch {
             repo.saveTranscript(item)
+            if (linesSnapshot.size >= 2 && !settings.value.guestModeActive) {
+                val digest = linesSnapshot.takeLast(4).joinToString(" | ").take(260)
+                repo.addMemory("Session Log", "[$dateStr] $digest", pinned = false)
+            }
             val xpGain = (elapsedSec / 10L).toInt().coerceIn(5, 80)
             repo.saveSettings(settings.value.copy(bondXp = settings.value.bondXp + xpGain))
         }
@@ -1541,6 +1564,20 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
             onToolCall = { callId: String, name: String, args: JSONObject ->
                 if (gen != sessionGeneration) return@GeminiLiveClient
                 toolCalledInCurrentTurn = true
+                if (name.equals("save_long_term_memory", ignoreCase = true)) {
+                    val cat = args.optString("category", "Event").ifBlank { "Event" }
+                    val fact = args.optString("fact").trim()
+                    if (fact.isNotBlank()) {
+                        viewModelScope.launch { repo.addMemory(cat, fact, pinned = false) }
+                        _uiState.update { it.copy(toolFeedback = "Memory saved ($cat)") }
+                        armTurnForAiReply()
+                        liveClient?.sendToolResponse(callId, name, "Saved to permanent long-term memory: $fact")
+                    } else {
+                        armTurnForAiReply()
+                        liveClient?.sendToolResponse(callId, name, "Empty fact ignored")
+                    }
+                    return@GeminiLiveClient
+                }
                 if (name.equals("web_search", ignoreCase = true)) {
                     val q = args.optString("query").trim()
                     _uiState.update { it.copy(toolFeedback = "Agent searching web: $q") }

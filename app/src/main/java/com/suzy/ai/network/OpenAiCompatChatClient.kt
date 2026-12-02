@@ -250,6 +250,28 @@ object OpenAiCompatChatClient {
             put(JSONObject().apply {
                 put("type", "function")
                 put("function", JSONObject().apply {
+                    put("name", "save_long_term_memory")
+                    put("description", "Save an important fact, event, project, plan, or preference into permanent long-term memory across all sessions.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "object")
+                        put("properties", JSONObject().apply {
+                            put("category", JSONObject().apply {
+                                put("type", "string")
+                                put("description", "Profile, Event, Project, Preference, Routine, Relationship, or Goals")
+                            })
+                            put("fact", JSONObject().apply {
+                                put("type", "string")
+                                put("description", "Clear concise fact to remember permanently")
+                            })
+                        })
+                        put("required", JSONArray().put("category").put("fact"))
+                    })
+                })
+            })
+
+            put(JSONObject().apply {
+                put("type", "function")
+                put("function", JSONObject().apply {
                     put("name", "get_battery_and_device_status")
                     put("description", "Get live phone battery percentage, charging status, temperature, free storage, and RAM usage.")
                     put("parameters", JSONObject().apply {
@@ -272,7 +294,7 @@ object OpenAiCompatChatClient {
             put("role", "system")
             put("content", systemInstruction)
         })
-        history.takeLast(14).forEach { msg ->
+        history.takeLast(24).forEach { msg ->
             val role = if (msg.role == "user") "user" else "assistant"
             messages.put(JSONObject().apply {
                 put("role", role)

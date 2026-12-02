@@ -49,6 +49,7 @@ object SuzyAgentEngine {
         preExecutedCommandSummary: String,
         tools: SuzyTools,
         onExecuteDeviceCommand: (String) -> String,
+        onSaveMemory: (String, String) -> Unit = { _, _ -> },
         onToken: (String) -> Unit
     ): AgentExecutionResult {
         val traces = mutableListOf<AgentStepTrace>()
@@ -125,7 +126,8 @@ object SuzyAgentEngine {
                     toolName = call.name,
                     args = argsObj,
                     tools = tools,
-                    onExecuteDeviceCommand = onExecuteDeviceCommand
+                    onExecuteDeviceCommand = onExecuteDeviceCommand,
+                    onSaveMemory = onSaveMemory
                 )
                 val elapsed = System.currentTimeMillis() - start
                 traces.add(AgentStepTrace(call.name, risk, status, observation, elapsed))
@@ -153,7 +155,8 @@ object SuzyAgentEngine {
         toolName: String,
         args: JSONObject,
         tools: SuzyTools,
-        onExecuteDeviceCommand: (String) -> String
+        onExecuteDeviceCommand: (String) -> String,
+        onSaveMemory: (String, String) -> Unit
     ): Triple<String, String, String> {
         return when (toolName.lowercase(Locale.US)) {
             "execute_device_or_app_command" -> {
@@ -225,6 +228,17 @@ object SuzyAgentEngine {
                 } else {
                     val res = tools.performAccessibilityAction("click_text", target)
                     Triple("VERIFIED", "HIGH", res)
+                }
+            }
+
+            "save_long_term_memory" -> {
+                val cat = args.optString("category", "Event").ifBlank { "Event" }
+                val fact = args.optString("fact").trim()
+                if (fact.isBlank()) {
+                    Triple("ERROR", "LOW", "Memory fact was empty")
+                } else {
+                    onSaveMemory(cat, fact)
+                    Triple("VERIFIED", "LOW", "Saved to permanent Long-Term Memory ($cat): $fact")
                 }
             }
 
