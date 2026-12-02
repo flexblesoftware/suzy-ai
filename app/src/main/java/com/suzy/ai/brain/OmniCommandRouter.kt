@@ -291,13 +291,18 @@ object OmniCommandRouter {
 
     fun isLikelyActionableVoiceCommand(rawUtterance: String): Boolean {
         val l = normalizeHindiAndHinglish(rawUtterance).lowercase(Locale.US)
-        if (l.length < 4) return false
+        if (l.length < 2) return false
         val triggers = listOf(
-            "youtube", "flashlight", "torch", "dnd", "brightness", "volume",
-            "wifi", "wi-fi", "mobile data", "hotspot", "bluetooth", "screenshot",
-            "lock screen", "timer", "alarm", "play store", "download", "install",
-            "uninstall", "whatsapp ", "call ", "open ", "kholo", "maps", "chrome",
-            "google par", "floating orb", "screen dekho", "scroll down", "scroll up"
+            "youtube", "flashlight", "torch", "flash", "dnd", "do not disturb",
+            "brightness", "volume", "awaz", "sound", "wifi", "wi-fi",
+            "mobile data", "data ", "hotspot", "bluetooth", "screenshot",
+            "lock screen", "lock phone", "timer", "alarm", "play store",
+            "download", "install", "uninstall", "delete ", "whatsapp", "call ",
+            "open ", "kholo", "chalao", "bajao", "play ", "search ", "maps",
+            "chrome", "google", "floating orb", "screen dekho", "watch screen",
+            "scroll down", "scroll up", "go home", "go back", "recent", "camera",
+            "persona", "orb", "theme", "zen mode", "boss briefing", "yaad rakh",
+            "udhaar", "rupaye", "kharcha", "silent mode"
         )
         return triggers.any { l.contains(it) }
     }
@@ -892,7 +897,19 @@ object OmniCommandRouter {
             "sanctuary" to "mod_sanctuary",
             "settings" to "settings_hub"
         )
-        if (lower.contains("kholo") || lower.contains("open") || lower.contains("dikhao") || lower.contains("screen") || lower.contains("chalao")) {
+        if (lower.startsWith("play ") || lower.startsWith("bajao ") || lower.startsWith("chalao ")) {
+            val songQuery = extractYouTubeQueryStatic(norm)
+            if (songQuery.isNotBlank()) {
+                return CommandExecutionOutcome(true, tools.searchAndPlayOnYouTube(songQuery, true))
+            }
+        }
+        if (lower.startsWith("search ") || lower.contains(" search")) {
+            val searchQuery = extractGenericSearchQuery(norm)
+            if (searchQuery.isNotBlank()) {
+                return CommandExecutionOutcome(true, tools.searchAndPlayOnYouTube(searchQuery, false))
+            }
+        }
+        if (lower.contains("kholo") || lower.contains("open") || lower.contains("dikhao") || lower.contains("screen") || lower.contains("chalao") || lower.startsWith("launch ")) {
             for ((key, route) in routeMap) {
                 if (lower.contains(key)) {
                     return CommandExecutionOutcome(true, "Navigated to $key", navigateToRoute = route)

@@ -1689,8 +1689,7 @@ class SuzyViewModel(application: Application) : AndroidViewModel(application), S
                     sessionTurnLines.add("[$ts] ${targetSettings.ownerName}: $spokenByUser")
                     // LIVE VOICE SAFETY NET: If user gave a clear YouTube / Multi-Task / Device command
                     // and Gemini replied verbally WITHOUT calling the function tool, execute it locally now!
-                    if (!toolCalledInCurrentTurn &&
-                        !spokenByUser.equals(lastExecutedVoiceUtterance, ignoreCase = true) &&
+                    if (!spokenByUser.equals(lastExecutedVoiceUtterance, ignoreCase = true) &&
                         OmniCommandRouter.isLikelyActionableVoiceCommand(spokenByUser)
                     ) {
                         lastExecutedVoiceUtterance = spokenByUser
